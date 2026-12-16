@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 export const Table = ({
   columns = [], // Array of {key, label, sortable}
@@ -480,7 +480,7 @@ export const Table = ({
                   const isExpanded = expandedRows.includes(actualIndex);
 
                   return (
-                    <>
+                    <Fragment key={row.id ?? actualIndex}>
                       <tr
                         key={actualIndex}
                         onClick={() => onRowClick?.(row, actualIndex)}
@@ -612,7 +612,7 @@ export const Table = ({
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   );
                 })
               )}

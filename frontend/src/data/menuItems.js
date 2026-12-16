@@ -25,6 +25,26 @@ export const menuItems = [
     ]
   },
   { type: 'item', name: 'Customers', path: '/customers', icon: 'customers' },
+  { type: 'item', name: 'Suppliers', path: '/suppliers', icon: 'raw_materials' },
+
+  {
+    type: 'group',
+    name: 'Reports',
+    icon: 'reports',
+    items: [
+      { name: 'Overview', path: '/reports' },
+      { name: 'Orders', path: '/reports/orders' },
+      { name: 'Sales', path: '/reports/sales' },
+      { name: 'Payments', path: '/reports/payments' },
+      { name: 'Menu Performance', path: '/reports/menu-performance' },
+      { name: 'Customers', path: '/reports/customers' },
+      { name: 'Ingredient Usage', path: '/reports/inventory' },
+      { name: 'Operations', path: '/reports/operations' },
+      { name: 'Branches', path: '/reports/branches' },
+      { name: 'Staff Activity', path: '/reports/staff' },
+      { name: 'Suppliers', path: '/reports/suppliers' },
+    ],
+  },
 
   {
     type: 'group',
@@ -46,6 +66,7 @@ export const menuItems = [
     items: [
       { name: 'Roles', path: '/roles' },
       { name: 'Branches', path: '/branches' },
+      { name: 'Tables', path: '/settings/tables' },
     ]
   }
 ];

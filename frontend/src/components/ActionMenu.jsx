@@ -32,8 +32,7 @@ export const ActionMenu = ({
 
       const rect = trigger.getBoundingClientRect();
       const viewportHeight = window.innerHeight;
-      const maxHeight = Math.max(0, viewportHeight - 16);
-      const menuHeight = Math.min(items.length * 28 + 10, maxHeight);
+      const menuHeight = items.length * 28 + 10;
       const availableWidth = Math.max(0, window.innerWidth - 16);
       const width = Math.min(contentWidth, availableWidth);
       const maxLeft = Math.max(8, window.innerWidth - width - 8);
@@ -43,7 +42,7 @@ export const ActionMenu = ({
         ? belowTop
         : Math.max(8, Math.min(rect.top - menuHeight - 4, viewportHeight - menuHeight - 8));
 
-      setMenuPosition({ top, left, width, maxHeight });
+      setMenuPosition({ top, left });
     };
 
     const closeOnOutsideClick = (event) => {
@@ -98,10 +97,11 @@ export const ActionMenu = ({
             position: "fixed",
             top: menuPosition.top,
             left: menuPosition.left,
-            width: menuPosition.width,
-            maxHeight: menuPosition.maxHeight,
+            width: menuWidth ?? "max-content",
+            minWidth: menuWidth ? undefined : 144,
+            maxWidth: "calc(100vw - 16px)",
           }}
-          className={`z-[9999] flex flex-col overflow-y-auto overflow-x-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-[#1F2226] dark:bg-[#121314] ${menuClassName}`}
+          className={`z-[9999] flex w-max flex-col rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-[#1F2226] dark:bg-[#121314] ${menuClassName}`}
         >
           {items.map((item, index) => (
             <button

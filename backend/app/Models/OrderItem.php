@@ -13,14 +13,18 @@ class OrderItem extends Model
     protected $fillable = [
 
         'order_id',
+        'kot_batch',
         'menu_item_id',
         'quantity',
         'unit_price',
         'discount',
         'total_price',
         'notes',
-        'status'
+        'status',
+        'variant_options',
     ];
+
+    protected $casts = ['variant_options' => 'array'];
 
     public function order()
     {

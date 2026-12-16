@@ -9,15 +9,26 @@ class Order extends Model
 {
     use HasFactory;
 
+    public const TABLE_OCCUPYING_STATUSES = [
+        'confirmed',
+        'preparing',
+        'ready',
+        'served',
+        'out_for_delivery',
+        'delivered',
+    ];
+
     protected $fillable = [
 
         'branch_id',
         'order_number',
         'table_id',
+        'seat_count',
         'customer_id',
         'created_by',
         'assigned_by',
         'order_type',
+        'order_source',
         'status',
         'payment_status',
         'subtotal',
@@ -31,6 +42,11 @@ class Order extends Model
         'internal_note',
         'ordered_at',
         'confirmed_at',
+        'preparing_at',
+        'ready_at',
+        'served_at',
+        'out_for_delivery_at',
+        'delivered_at',
         'completed_at',
         'cancelled_at',
         'cancellation_reason',
@@ -39,6 +55,11 @@ class Order extends Model
     protected $casts = [
         'ordered_at' => 'datetime',
         'confirmed_at' => 'datetime',
+        'preparing_at' => 'datetime',
+        'ready_at' => 'datetime',
+        'served_at' => 'datetime',
+        'out_for_delivery_at' => 'datetime',
+        'delivered_at' => 'datetime',
         'completed_at' => 'datetime',
         'cancelled_at' => 'datetime',
     ];
@@ -54,6 +75,12 @@ class Order extends Model
             RestaurantTable::class,
             'table_id'
         );
+    }
+
+    public function tables()
+    {
+        return $this->belongsToMany(RestaurantTable::class, 'order_restaurant_table')
+            ->withPivot('seat_count')->withTimestamps();
     }
 
     public function customer()
@@ -80,5 +107,10 @@ class Order extends Model
     public function items()
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    public function payments()
+    {
+        return $this->hasMany(OrderPayment::class);
     }
 }

@@ -40,6 +40,29 @@ export const TopBar = ({ onMenuClick }) => {
 
       {/* Right side - Notification and Logout buttons */}
       <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => navigate("/pos/new-order")}
+          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
+          title="Open new order terminal"
+          aria-label="Open new order terminal"
+        >
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="14" rx="2" strokeWidth="1.8" />
+            <path d="M8 21h8M12 18v3M7 9h4M7 12h7" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/kitchen-display")}
+          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
+          title="Open kitchen display"
+          aria-label="Open kitchen display"
+        >
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 8h16M6 8v11h12V8M9 4v4m6-4v4M9 12h6m-6 3h4" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
         {/* Notification Button */}
         <div className="relative">
           <button

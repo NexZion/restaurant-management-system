@@ -28,7 +28,7 @@ const CheckIcon = () => (
 )
 
 // ─── Variant 1 : Horizontal (default) ────────────────────────────────────────
-const HorizontalStepper = ({ steps, activeStep, onStepClick, clickable }) => {
+const HorizontalStepper = ({ steps, activeStep, onStepClick, clickable, compact = false }) => {
   return (
     <div className="w-full flex items-start">
       {steps.map((step, idx) => {
@@ -40,7 +40,7 @@ const HorizontalStepper = ({ steps, activeStep, onStepClick, clickable }) => {
 
             {/* Connector line */}
             {idx > 0 && (
-              <div className={`absolute top-3 sm:top-4 -translate-y-1/2 h-0.5 -left-1/2 right-1/2
+              <div className={`absolute ${compact ? "top-2.5 sm:top-3" : "top-3 sm:top-4"} -translate-y-1/2 h-0.5 -left-1/2 right-1/2
                 ${isCompleted || isActive ? 'bg-blue-600 dark:bg-[#5E6AD2]' : 'bg-gray-300 dark:bg-[#1F2226]'}`}
               />
             )}
@@ -49,7 +49,7 @@ const HorizontalStepper = ({ steps, activeStep, onStepClick, clickable }) => {
             <button
               type="button"
               onClick={() => clickable && onStepClick(idx)}
-              className={`relative z-10 w-6 h-6 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-sm font-semibold transition-colors flex-shrink-0
+              className={`relative z-10 ${compact ? "h-5 w-5 sm:h-6 sm:w-6" : "h-6 w-6 sm:h-8 sm:w-8"} rounded-full flex items-center justify-center text-[10px] sm:text-sm font-semibold transition-colors flex-shrink-0
                 ${clickable ? 'cursor-pointer' : 'cursor-default'}
                 ${isCompleted
                   ? 'bg-blue-600 dark:bg-[#5E6AD2] text-white dark:text-white shadow-sm shadow-blue-600/20 dark:shadow-[#5E6AD2]/30'
@@ -236,6 +236,7 @@ export const Stepper = ({
   variant = 'default',
   onStepClick,
   clickable,
+  compact = false,
   className = '',
 }) => {
   // If `clickable` is not explicitly set, fall back to whether onStepClick is provided
@@ -245,7 +246,7 @@ export const Stepper = ({
 
   return (
     <div className={className}>
-      {variant === 'default'  && <HorizontalStepper steps={steps} activeStep={activeStep} onStepClick={onStepClick} clickable={isClickable} />}
+      {variant === 'default'  && <HorizontalStepper steps={steps} activeStep={activeStep} onStepClick={onStepClick} clickable={isClickable} compact={compact} />}
       {variant === 'vertical' && <VerticalStepper   steps={steps} activeStep={activeStep} onStepClick={onStepClick} clickable={isClickable} />}
       {variant === 'progress' && <ProgressStepper   steps={steps} activeStep={activeStep} onStepClick={onStepClick} clickable={isClickable} />}
 

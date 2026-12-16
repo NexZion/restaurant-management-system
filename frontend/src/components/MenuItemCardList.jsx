@@ -113,6 +113,7 @@ export const MenuItemCardList = ({
   onDelete,
   onAddToCart,
   addToCartLabel = "Add to cart",
+  imageHeight,
   actionButtonWidth = 32,
   actionButtonHeight = 32,
   cartButtonWidth = "100%",
@@ -178,7 +179,7 @@ export const MenuItemCardList = ({
                 >
                   {visible.image && (
                     <div
-                      className={`relative overflow-hidden bg-slate-50 dark:bg-[#161719] ${compact ? "h-28" : "h-44"}`}
+                      className={`relative overflow-hidden bg-slate-50 dark:bg-[#161719] ${imageHeight || (compact ? "h-28" : "h-44")}`}
                     >
                       {renderImage ? (
                         renderImage(item)

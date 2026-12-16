@@ -377,7 +377,7 @@ export const MenuCategories = () => {
                   {reassignmentCategory.menu_items?.length || 0} items
                 </span>
               </div>
-              <div className="max-h-64 space-y-2 overflow-y-auto">
+              <div className="space-y-2">
                 {reassignmentCategory.menu_items?.map((item) => {
                   const image =
                     item.images?.find((entry) => entry.is_primary)

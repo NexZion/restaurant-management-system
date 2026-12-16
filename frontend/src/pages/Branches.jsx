@@ -320,7 +320,7 @@ export const Branches = () => {
                 onPrimaryButtonClick={handleSubmitBranch}
                 onSecondaryButtonClick={handleCloseModal}
             >
-                <div className="flex flex-col gap-6 py-2 max-h-[72vh] overflow-y-auto px-1 pr-2">
+                <div className="flex flex-col gap-6 py-2 px-1">
                     {/* Section 1: Basic Information */}
                     <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8A8F98] mb-3">

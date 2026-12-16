@@ -18,6 +18,7 @@ import { ActionMenu } from "../../components/ActionMenu";
 import { Accordion } from "../../components/Accordion";
 import { Dialog } from "../../components/Popups";
 import { Chip } from "../../components/Chip";
+import { Stepper } from "../../components/Stepper";
 import api from "../../axiosClient";
 import { getStoredUser } from "../../utils/authStorage";
 import { storageUrl } from "../../utils/storageUrl";
@@ -44,6 +45,61 @@ const formatDate = (value) => {
     });
 };
 
+const formatDateTime = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+};
+
+const cashAmountSuggestions = (amount) => {
+  let previous = 0;
+  return [100, 500, 1000, 5000].map((step) => {
+    let suggested = Math.ceil((amount - 0.000001) / step) * step;
+    if (suggested <= previous) suggested = (Math.floor(previous / step) + 1) * step;
+    previous = suggested;
+    return suggested;
+  });
+};
+
+const getOrderLifecycleSteps = (order) => (order.order_type === "delivery"
+  ? [
+      ["confirmed", "confirmed_at"],
+      ["preparing", "preparing_at"],
+      ["ready", "ready_at"],
+      ["out_for_delivery", "out_for_delivery_at"],
+      ["delivered", "delivered_at"],
+      ["completed", "completed_at"],
+    ]
+  : [
+      ["confirmed", "confirmed_at"],
+      ["preparing", "preparing_at"],
+      ["ready", "ready_at"],
+      ["served", "served_at"],
+      ["completed", "completed_at"],
+    ]).map(([status, timestampField]) => ({
+  status,
+  timestampField,
+  label: formatText(status),
+  icon: <span className="h-2 w-2 rounded-full bg-current" aria-hidden="true" />,
+}));
+
+const getNextOrderStatus = (order) => {
+  const status = String(order.rawStatus || order.status || "").toLowerCase();
+  if (status === "confirmed") return "preparing";
+  if (status === "preparing") return "ready";
+  if (status === "ready") return order.orderType === "delivery" || order.order_type === "delivery" ? "out_for_delivery" : "served";
+  if (status === "out_for_delivery") return "delivered";
+  if (status === "served" || status === "delivered") return "completed";
+  return null;
+};
+
 const getTodayDate = () => {
   const today = new Date();
   const month = String(today.getMonth() + 1).padStart(2, "0");
@@ -59,6 +115,14 @@ const formatMoney = (value) => {
 
   return Number.isNaN(amount) ? value : amount.toFixed(2);
 };
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>\"']/g, (character) => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  "\"": "&quot;",
+  "'": "&#39;",
+}[character]));
 
 const customerName = (customer) => {
   if (!customer) return "Walk-in Customer";
@@ -111,6 +175,7 @@ export const Orders = () => {
   });
 
   const [showAddOrder, setShowAddOrder] = useState(false);
+  const [isItemsOnlyEdit, setIsItemsOnlyEdit] = useState(false);
   const [orders, setOrders] = useState([]);
   const [fieldErrors, setFieldErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -123,6 +188,10 @@ export const Orders = () => {
   });
   const [showViewOrder, setShowViewOrder] = useState(false);
   const [viewOrder, setViewOrder] = useState(null);
+  const [payingOrder, setPayingOrder] = useState(null);
+  const [paymentLines, setPaymentLines] = useState([]);
+  const [paymentFormError, setPaymentFormError] = useState("");
+  const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [isFormRole, setIsFormRole] = useState(false);
@@ -130,6 +199,8 @@ export const Orders = () => {
   const [tables, setTables] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
+  const [editingOrderItemId, setEditingOrderItemId] = useState(null);
+  const [selectedVariantOptionIds, setSelectedVariantOptionIds] = useState([]);
   const [showAddCustomerDialog, setShowAddCustomerDialog] = useState(false);
   const [customerDialogData, setCustomerDialogData] = useState({
     first_name: "",
@@ -156,6 +227,59 @@ export const Orders = () => {
   const currentUser = getStoredUser();
   const canEditUnitPrice =
     Number(currentUser?.role?.access_level ?? currentUser?.access_level ?? 0) > 70;
+  const selectedMenuItemForForm = menuItems.find(
+    (item) => String(item.id) === String(formData.menuItem),
+  );
+  const selectedTableForForm = tables.find(
+    (table) => String(table.id) === String(formData.tableNumber),
+  );
+  const selectedTableAvailableSeats = selectedTableForForm
+    ? Number(selectedTableForForm.available_seats ?? selectedTableForForm.capacity ?? 0) +
+      (editingOrder && String(editingOrder.table_id) === String(selectedTableForForm.id) &&
+      ["confirmed", "preparing", "ready", "served"].includes(editingOrder.status)
+        ? Number(editingOrder.seat_count || 0)
+        : 0)
+    : 0;
+  const selectedVariantGroups = useMemo(() => {
+    const grouped = (selectedMenuItemForForm?.variantOptions ?? []).reduce((groups, option) => {
+      const id = Number(option.variant_id);
+      if (!groups[id]) {
+        groups[id] = {
+          id,
+          name: option.variant_name || "Options",
+          selectionType: option.selection_type || "single",
+          min: Number(option.min_select ?? (option.selection_type === "single" ? 1 : 0)),
+          max: Number(option.max_select ?? (option.selection_type === "single" ? 1 : Number.MAX_SAFE_INTEGER)),
+          options: [],
+        };
+      }
+      groups[id].options.push(option);
+      return groups;
+    }, {});
+    return Object.values(grouped);
+  }, [selectedMenuItemForForm]);
+  const updateVariantSelection = (group, option, checked) => {
+    const groupOptionIds = new Set(group.options.map((entry) => Number(entry.id)));
+    let nextIds = selectedVariantOptionIds.filter((id) => !groupOptionIds.has(id));
+    if (group.selectionType === "single") {
+      if (checked) nextIds = [...nextIds, Number(option.id)];
+    } else {
+      const currentGroupIds = selectedVariantOptionIds.filter((id) => groupOptionIds.has(id));
+      if (checked && currentGroupIds.length >= group.max) return;
+      nextIds = checked
+        ? [...selectedVariantOptionIds, Number(option.id)]
+        : selectedVariantOptionIds.filter((id) => id !== Number(option.id));
+    }
+    setSelectedVariantOptionIds(nextIds);
+    const selectedPrice = (selectedMenuItemForForm?.variantOptions ?? [])
+      .filter((entry) => nextIds.includes(Number(entry.id)))
+      .reduce((sum, entry) => sum + Number(entry.additional_price || 0), 0);
+    setFormData((prev) => ({
+      ...prev,
+      unitPrice: String(Number(selectedMenuItemForForm?.price || 0) + selectedPrice),
+    }));
+    setFieldError("variantOptions", "");
+  };
 
   const fetchOrders = async () => {
     setIsLoading(true);
@@ -168,6 +292,7 @@ export const Orders = () => {
         customer: customerName(order.customer),
         customerId: String(order.customer?.id || order.customer_id || ""),
         type: formatText(order.order_type),
+        orderType: order.order_type,
         table: order.table?.table_number || order.table?.name || "N/A",
         waiter: order.assigned_by?.name || order.assignedBy?.name || "N/A",
         date: formatDate(order.created_at),
@@ -175,11 +300,16 @@ export const Orders = () => {
         status: formatText(order.status),
         statusChip: <Chip status={order.status || "draft"} size="small" />,
         payment: formatText(order.payment_status || "unpaid"),
+        rawPaymentStatus: order.payment_status || "unpaid",
         netTotal: formatMoney(order.grand_total),
-        total: formatMoney(order.subtotal),
+        paid: formatMoney(
+          Array.isArray(order.payments) && order.payments.length > 0
+            ? order.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+            : order.paid_total ?? 0,
+        ),
         CustomerNotes: order.customer_note || "",
         InternalNotes: order.internal_note || "",
-        seatCount: order.seatCount || "N/A",
+        seatCount: order.seat_count ?? "N/A",
         due:
           order.payment_status === "paid"
             ? formatMoney(0)
@@ -235,7 +365,9 @@ export const Orders = () => {
       const normalizedTables = data.map((table) => ({
         id: table.id,
         table_number: table.table_number || "NULL",
-        capacity: table.capacity || "N/A",
+        capacity: Number(table.capacity || 0),
+        occupied_seats: Number(table.occupied_seats || 0),
+        available_seats: Number(table.available_seats ?? table.capacity ?? 0),
         status: table.status || "N/A",
       }));
 
@@ -250,7 +382,11 @@ export const Orders = () => {
 
   const fetchMenuItems = async () => {
     try {
-      const response = await api.get("/menu-items");
+      const storedUser = getStoredUser();
+      const branchId = storedUser?.branch_id || storedUser?.branch?.id;
+      const response = await api.get("/menu-items", {
+        params: branchId ? { branch_id: branchId } : {},
+      });
       const payload = response?.data?.data ?? [];
       const data = Array.isArray(payload) ? payload : [];
 
@@ -265,6 +401,7 @@ export const Orders = () => {
             "",
           ),
         price: Number(item.base_price ?? item.price ?? 0),
+        variantOptions: (item.variant_options ?? []).filter((option) => option.is_active),
       }));
 
       setMenuItems(normalizedMenuItems);
@@ -410,7 +547,7 @@ export const Orders = () => {
     });
   };
 
-  const handleEditOrder = async (row) => {
+  const handleEditOrder = async (row, itemsOnly = false) => {
     try {
       const response = await api.get(`/orders/${row.id}`);
       const order = response.data.data;
@@ -428,6 +565,10 @@ export const Orders = () => {
           unitPrice,
           totalPrice: unitPrice * quantity,
           discountAppliedPerUnit,
+          discountType: discountAppliedPerUnit > 0 ? "fixed" : "none",
+          discountValue: String(discountAppliedPerUnit),
+          variantOptions: item.variant_options ?? [],
+          variantLabel: (item.variant_options ?? []).map((option) => option.name).join(", "),
           netPrice: Math.max(0, unitPrice - discountAppliedPerUnit) * quantity,
           customerNotes: item.notes || "",
         };
@@ -440,6 +581,10 @@ export const Orders = () => {
 
       setEditingOrder(order);
       setIsEditMode(true);
+      setIsItemsOnlyEdit(itemsOnly);
+      setEditingOrderItemId(null);
+      setSelectedImageOptionLarge("");
+      setSelectedVariantOptionIds([]);
       setFormData({
         id: order.id || "",
         date: String(order.ordered_at || order.created_at || "").slice(0, 10),
@@ -451,7 +596,7 @@ export const Orders = () => {
         status: order.status || "",
         paymentStatus: order.payment_status || "unpaid",
         netTotalAmount: order.grand_total || "",
-        totalAmount: order.sub_total ?? order.subtotal ?? "",
+        totalAmount: order.subtotal ?? order.sub_total ?? "",
         overallDiscountType: Number(order.discount_total || 0) > 0 ? "fixed" : "none",
         overallDiscountAmount: Math.max(
           0,
@@ -461,7 +606,7 @@ export const Orders = () => {
         serviceCharge: order.service_charge_total ?? "0",
         CustomerNotes: order.customer_note || "",
         InternalNotes: order.internal_note || "",
-        seatCount: order.seatCount || "",
+        seatCount: order.seat_count ?? "",
       });
       setOrderItems(loadedItems);
       setFieldErrors({});
@@ -482,8 +627,17 @@ export const Orders = () => {
     //   errors.orderNumber = "Order number is required.";
     // }
 
-    if (!formData.netTotalAmount) {
+    if (!isItemsOnlyEdit && !formData.netTotalAmount) {
       errors.netTotalAmount = "Total amount is required.";
+    }
+
+    if (!isItemsOnlyEdit && formData.orderType === "dine_in" && formData.tableNumber) {
+      const requestedSeats = Number(formData.seatCount || 0);
+      if (requestedSeats < 1) {
+        errors.seatCount = "Enter how many guests will use this table.";
+      } else if (requestedSeats > selectedTableAvailableSeats) {
+        errors.seatCount = `Only ${selectedTableAvailableSeats} seats are available at this table.`;
+      }
     }
 
     if (orderItems.length === 0) {
@@ -523,7 +677,9 @@ export const Orders = () => {
       InternalNotes: "",
     });
     setOrderItems([]);
+    setEditingOrderItemId(null);
     setSelectedImageOptionLarge("");
+    setSelectedVariantOptionIds([]);
     setFieldErrors({});
   };
 
@@ -554,6 +710,7 @@ export const Orders = () => {
     resetAddOrderForm();
     setShowAddOrder(false);
     setIsEditMode(false);
+    setIsItemsOnlyEdit(false);
     setEditingOrder(null);
   };
 
@@ -653,6 +810,31 @@ export const Orders = () => {
       return;
     }
 
+    const selectedOptions = selectedMenuItem.variantOptions.filter((option) =>
+      selectedVariantOptionIds.includes(Number(option.id)),
+    );
+    const variantGroups = Object.values(selectedMenuItem.variantOptions.reduce((groups, option) => {
+      const group = groups[option.variant_id] ??= {
+        name: option.variant_name,
+        selectionType: option.selection_type,
+        min: Number(option.min_select ?? (option.selection_type === "single" ? 1 : 0)),
+        max: Number(option.max_select ?? (option.selection_type === "single" ? 1 : Infinity)),
+        options: [],
+      };
+      group.options.push(option);
+      return groups;
+    }, {}));
+    for (const group of variantGroups) {
+      const selectedCount = selectedOptions.filter((option) =>
+        group.options.some((groupOption) => Number(groupOption.id) === Number(option.id)),
+      ).length;
+      if (selectedCount < group.min || selectedCount > group.max) {
+        setFieldError("variantOptions", `${group.name} requires ${group.min === group.max ? group.min : `${group.min}–${group.max}`} selection${group.max === 1 ? "" : "s"}.`);
+        return;
+      }
+    }
+    setFieldError("variantOptions", "");
+
     const quantity = Number(formData.quantity);
     const unitPrice = Number(formData.unitPrice);
 
@@ -666,33 +848,48 @@ export const Orders = () => {
       return;
     }
 
+    const finalUnitPrice = unitPrice;
     const discountAppliedPerUnit = calculateDiscountAmount(
-      unitPrice,
+      finalUnitPrice,
       formData.discountType,
       formData.discount,
     );
-    const netPrice = Math.max(0, unitPrice - discountAppliedPerUnit) * quantity;
-    const totalPrice = unitPrice * quantity;
+    const netPrice = Math.max(0, finalUnitPrice - discountAppliedPerUnit) * quantity;
+    const totalPrice = finalUnitPrice * quantity;
     const newOrderItem = {
-      id: `${selectedMenuItem.id}-${Date.now()}`,
+      id: editingOrderItemId ?? `${selectedMenuItem.id}-${Date.now()}`,
       itemId: selectedMenuItem.id,
       image: selectedMenuItem.image,
       name: selectedMenuItem.name,
+      variantLabel: selectedOptions.map((option) => option.name).join(", "),
       totalPrice,
       quantity,
-      unitPrice,
+      unitPrice: finalUnitPrice,
+      variantOptions: selectedOptions.map((option) => ({
+        id: Number(option.id),
+        name: option.name,
+        variant_id: Number(option.variant_id),
+        variant_name: option.variant_name,
+        additional_price: Number(option.additional_price || 0),
+      })),
       discountAppliedPerUnit,
+      discountType: formData.discountType,
+      discountValue: formData.discount,
       netPrice,
     };
 
-    const updatedOrderItems = [...orderItems, newOrderItem];
+    const updatedOrderItems = editingOrderItemId
+      ? orderItems.map((item) => item.id === editingOrderItemId ? newOrderItem : item)
+      : [...orderItems, newOrderItem];
     const updatedTotal = updatedOrderItems.reduce(
       (sum, item) => sum + Number(item.netPrice || 0),
       0,
     );
 
     setOrderItems(updatedOrderItems);
+    setEditingOrderItemId(null);
     setSelectedImageOptionLarge("");
+    setSelectedVariantOptionIds([]);
     setFormData((prev) => ({
       ...prev,
       menuItem: "",
@@ -709,13 +906,53 @@ export const Orders = () => {
       delete next.menuItem;
       delete next.quantity;
       delete next.unitPrice;
+      delete next.variantOptions;
       return next;
     });
+  };
+
+  const handleEditOrderItem = (itemId) => {
+    const item = orderItems.find((entry) => entry.id === itemId);
+    if (!item) return;
+    setEditingOrderItemId(item.id);
+    setSelectedImageOptionLarge(String(item.itemId));
+    setSelectedVariantOptionIds((item.variantOptions ?? []).map((option) => Number(option.id)));
+    setFormData((prev) => ({
+      ...prev,
+      menuItem: String(item.itemId),
+      quantity: String(item.quantity),
+      unitPrice: String(item.unitPrice),
+      discountType: item.discountType ?? "none",
+      discount: String(item.discountValue ?? "0"),
+    }));
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.menuItem;
+      delete next.quantity;
+      delete next.unitPrice;
+      delete next.variantOptions;
+      return next;
+    });
+  };
+
+  const handleCancelOrderItemEdit = () => {
+    setEditingOrderItemId(null);
+    setSelectedImageOptionLarge("");
+    setSelectedVariantOptionIds([]);
+    setFormData((prev) => ({
+      ...prev,
+      menuItem: "",
+      quantity: "1",
+      unitPrice: "",
+      discountType: "none",
+      discount: "0",
+    }));
   };
 
   const handleRemoveOrderItem = (itemId) => {
     const updatedOrderItems = orderItems.filter((item) => item.id !== itemId);
     setOrderItems(updatedOrderItems);
+    if (editingOrderItemId === itemId) handleCancelOrderItemEdit();
     setFormData((prev) => ({
       ...prev,
       netTotalAmount: updatedOrderItems
@@ -728,12 +965,8 @@ export const Orders = () => {
   };
 
   const handleSubmitOrder = async (status = "confirmed") => {
-    console.log("===== handleSubmitOrder called =====");
-    //if (!validateSubmit()) return;
-    const isValid = validateSubmit();
-    console.log("Validation Result:", isValid);
-
-    if (!isValid) return;
+    if (status !== "draft" && !validateSubmit()) return;
+    if (status === "draft") setFieldErrors({});
 
     setIsSubmitting(true);
 
@@ -777,6 +1010,7 @@ export const Orders = () => {
       customer_id: formData.customerId || null,
       customer_name: formData.customerName || "",
       order_type: formData.orderType,
+      seat_count: formData.seatCount ? Number(formData.seatCount) : null,
       table_id:
         formData.tableNumber && /^\d+$/.test(String(formData.tableNumber))
           ? Number(formData.tableNumber)
@@ -789,6 +1023,7 @@ export const Orders = () => {
         quantity: Number(item.quantity || 1),
         unit_price: Number(item.unitPrice || 0),
         discount: Number(item.discountAppliedPerUnit || 0),
+        variant_options: item.variantOptions ?? [],
         net_total_price: Number(item.netPrice || 0),
         total_price: Number(item.totalPrice || 0),
         notes: item.customerNotes || null,
@@ -818,8 +1053,10 @@ export const Orders = () => {
       }
 
       setIsEditMode(false);
+      setIsItemsOnlyEdit(false);
       resetAddOrderForm();
       fetchOrders();
+      fetchTables();
       setShowAddOrder(false);
     } catch (error) {
       console.error("Error saving order:", error);
@@ -851,6 +1088,7 @@ export const Orders = () => {
     try {
       await api.delete(`/orders/${row.id}`);
       fetchOrders();
+      fetchTables();
     } catch (error) {
       console.error("Failed to delete order:", error);
     }
@@ -866,6 +1104,94 @@ export const Orders = () => {
     }
   };
 
+  const handlePrintKOT = async (row) => {
+    const printWindow = window.open("", "_blank", "width=420,height=700");
+    if (!printWindow) {
+      window.alert("Allow pop-ups to print the KOT.");
+      return;
+    }
+
+    try {
+      const response = await api.get(`/orders/${row.id}`);
+      const order = response.data.data;
+      const itemRows = (order.items || []).map((item) => {
+        const menuItem = item.menuItem || item.menu_item;
+        const name = menuItem?.name || item.name || `Item #${item.menu_item_id}`;
+        const note = item.note || item.notes || item.special_instructions;
+        return `<li><span class="qty">${escapeHtml(item.quantity)}×</span><span>${escapeHtml(name)}${note ? `<small>${escapeHtml(note)}</small>` : ""}</span></li>`;
+      }).join("");
+      const table = order.table?.table_number || order.table?.name || "—";
+      const date = formatDateTime(order.ordered_at || order.created_at) || new Date().toLocaleString();
+      printWindow.document.write(`<!doctype html><html><head><title>KOT ${escapeHtml(order.order_number || row.orderNo || row.id)}</title><style>
+        @page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:14px Arial,sans-serif;color:#000;margin:0;width:100%}
+        h1{text-align:center;font-size:24px;margin:0 0 12px}.meta{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:8px 0;line-height:1.6}
+        ul{list-style:none;padding:0;margin:10px 0}li{display:flex;gap:10px;padding:7px 0;border-bottom:1px dotted #999;font-size:16px;font-weight:700}.qty{min-width:34px}
+        small{display:block;font-size:12px;font-weight:400;margin-top:4px}.note{margin-top:10px;font-weight:700}.footer{text-align:center;margin-top:14px;border-top:1px dashed #000;padding-top:8px}
+      </style></head><body><h1>KITCHEN ORDER</h1><div class="meta"><b>Order:</b> ${escapeHtml(order.order_number || `#${order.id}`)}<br><b>Table:</b> ${escapeHtml(table)}<br><b>Type:</b> ${escapeHtml(formatText(order.order_type))}<br><b>Time:</b> ${escapeHtml(date)}</div><ul>${itemRows || "<li>No items</li>"}</ul>${order.customer_note ? `<div class="note">Order note: ${escapeHtml(order.customer_note)}</div>` : ""}<div class="footer">KOT</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
+      printWindow.document.close();
+    } catch (error) {
+      printWindow.close();
+      console.error("Failed to load order for KOT:", error);
+      window.alert("Unable to print the KOT for this order.");
+    }
+  };
+
+  const handlePrintBill = async (row) => {
+    const printWindow = window.open("", "_blank", "width=420,height=700");
+    if (!printWindow) {
+      window.alert("Allow pop-ups to print the bill.");
+      return;
+    }
+
+    try {
+      const response = await api.get(`/orders/${row.id}`);
+      const order = response.data.data;
+      const items = (order.items || []).map((item) => {
+        const menuItem = item.menuItem || item.menu_item;
+        const name = menuItem?.name || item.name || `Item #${item.menu_item_id}`;
+        const quantity = Number(item.quantity || 0);
+        const lineTotal = Number(item.total_price ?? Number(item.unit_price || 0) * quantity);
+        return `<tr><td>${escapeHtml(name)}<small>${escapeHtml(quantity)} × ${escapeHtml(formatMoney(item.unit_price))}</small></td><td class="amount">${escapeHtml(formatMoney(lineTotal))}</td></tr>`;
+      }).join("");
+      const table = order.table?.table_number || order.table?.name;
+      const totalRow = (label, value, strong = false) => `<div class="total${strong ? " strong" : ""}"><span>${label}</span><span>${escapeHtml(formatMoney(value))}</span></div>`;
+      const paid = Number(order.paid_total ?? 0);
+      const due = Number(order.balance_due ?? Number(order.grand_total || 0) - paid);
+      const isBulkOrder = order.order_type === "bulk";
+      const cashPayments = (order.payments || []).filter((payment) => payment.payment_method === "cash");
+      const cashReceived = isBulkOrder ? 0 : cashPayments.reduce((sum, payment) => {
+        try {
+          const details = JSON.parse(payment.notes || "{}");
+          return sum + Number(details.cash_received ?? payment.amount ?? 0);
+        } catch {
+          return sum + Number(payment.amount || 0);
+        }
+      }, 0);
+      const changeGiven = cashPayments.reduce((sum, payment) => {
+        try {
+          return sum + Number(JSON.parse(payment.notes || "{}").change_given || 0);
+        } catch {
+          return sum;
+        }
+      }, 0);
+      const paidRow = isBulkOrder ? totalRow("Paid", paid) : "";
+      const cashReceivedRow = cashReceived > 0 ? totalRow("Cash received", cashReceived) : "";
+      const changeGivenRow = due <= 0.001 && changeGiven > 0 ? totalRow("Change given", changeGiven) : "";
+      const balanceRow = due > 0.001 ? totalRow("Balance due", due, true) : "";
+      const orderDate = formatDateTime(order.ordered_at || order.created_at) || new Date().toLocaleString();
+      printWindow.document.write(`<!doctype html><html><head><title>Bill ${escapeHtml(order.order_number || row.orderNo || row.id)}</title><style>
+        @page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;margin:0;width:100%}
+        h1{text-align:center;font-size:21px;margin:0 0 3px}.subtitle{text-align:center;margin-bottom:12px}.meta{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:8px 0;line-height:1.6}
+        table{width:100%;border-collapse:collapse;margin:10px 0}th{text-align:left;border-bottom:1px solid #000;padding:4px 0}td{padding:6px 0;vertical-align:top;border-bottom:1px dotted #aaa}td.amount,th.amount{text-align:right;white-space:nowrap}small{display:block;font-size:10px;margin-top:3px}.totals{border-top:1px dashed #000;padding-top:6px}.total{display:flex;justify-content:space-between;padding:3px 0}.strong{font-weight:700;font-size:14px;border-top:1px solid #000;margin-top:4px;padding-top:7px}.footer{text-align:center;border-top:1px dashed #000;margin-top:12px;padding-top:9px}
+      </style></head><body><h1>${escapeHtml(order.branch?.name || "RECEIPT")}</h1><div class="subtitle">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escapeHtml(order.order_number || `#${order.id}`)}<br>${table ? `<b>Table:</b> ${escapeHtml(table)}<br>` : ""}<b>Type:</b> ${escapeHtml(formatText(order.order_type))}<br><b>Date:</b> ${escapeHtml(orderDate)}<br><b>Customer:</b> ${escapeHtml(customerName(order.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${items || "<tr><td colspan=\"2\">No items</td></tr>"}</tbody></table><div class="totals">${totalRow("Subtotal", order.subtotal ?? order.sub_total ?? 0)}${Number(order.discount_total || 0) ? totalRow("Discount", -Number(order.discount_total)) : ""}${Number(order.tax_total || 0) ? totalRow("Tax", order.tax_total) : ""}${Number(order.service_charge_total || 0) ? totalRow("Service charge", order.service_charge_total) : ""}${totalRow("Total", order.grand_total, true)}${paidRow}${cashReceivedRow}${changeGivenRow}${balanceRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
+      printWindow.document.close();
+    } catch (error) {
+      printWindow.close();
+      console.error("Failed to load order for bill:", error);
+      window.alert("Unable to print the bill for this order.");
+    }
+  };
+
   const updateOrder = async (row, updates = {}) => {
     try {
       const response = await api.get(`/orders/${row.id}`);
@@ -874,6 +1200,7 @@ export const Orders = () => {
       await api.put(`/orders/${row.id}`, {
         branch_id: order.branch_id,
         table_id: order.table_id,
+        seat_count: order.seat_count,
         customer_id: order.customer_id,
         assigned_by: order.assigned_by,
         order_type: order.order_type,
@@ -892,6 +1219,7 @@ export const Orders = () => {
         balance_due: updates.balance_due ?? order.balance_due ?? 0,
       });
       fetchOrders();
+      fetchTables();
     } catch (error) {
       console.error("Failed to update order:", error);
       window.alert(error.response?.data?.message || "Unable to update order.");
@@ -917,14 +1245,73 @@ export const Orders = () => {
   };
 
   const handlePayOrder = async (row) => {
-    if (!window.confirm(`Mark order ${row.orderNo || ""} as paid?`)) return;
-    const response = await api.get(`/orders/${row.id}`);
-    const order = response.data.data;
-    await updateOrder(row, {
-      payment_status: "paid",
-      paid_total: order.grand_total,
-      balance_due: 0,
-    });
+    try {
+      const response = await api.get(`/orders/${row.id}`);
+      const order = response.data.data;
+      const balanceDue = Math.max(
+        0,
+        Number(order.balance_due ?? Number(order.grand_total || 0) - Number(order.paid_total || 0)),
+      );
+      setPayingOrder({ ...order, balance_due: balanceDue });
+      setPaymentLines([
+        { payment_method: "cash", amount: balanceDue.toFixed(2), transaction_reference: "" },
+      ]);
+      setPaymentFormError("");
+    } catch (error) {
+      window.alert(error.response?.data?.message || "Unable to load this order for payment.");
+    }
+  };
+
+  const submitOrderPayments = async () => {
+    if (!payingOrder || isRecordingPayment) return;
+    const remaining = Number(payingOrder.balance_due || 0);
+    const nonCashTotal = paymentLines
+      .filter((line) => line.payment_method !== "cash")
+      .reduce((total, line) => total + Number(line.amount || 0), 0);
+    const cashTenderTotal = paymentLines
+      .filter((line) => line.payment_method === "cash")
+      .reduce((total, line) => total + Number(line.amount || 0), 0);
+    const cashAppliedTotal = Math.min(cashTenderTotal, Math.max(0, remaining - nonCashTotal));
+    const paymentTotal = nonCashTotal + cashAppliedTotal;
+    if (paymentLines.some((line) => !Number(line.amount) || Number(line.amount) <= 0)) {
+      setPaymentFormError("Enter an amount greater than zero for every payment method.");
+      return;
+    }
+    if (nonCashTotal > remaining + 0.001) {
+      setPaymentFormError("Card and online payments cannot exceed the remaining balance.");
+      return;
+    }
+    if (cashTenderTotal > 0 && cashAppliedTotal <= 0) {
+      setPaymentFormError("Cash must contribute to the bill.");
+      return;
+    }
+    if (payingOrder.order_type !== "bulk" && paymentTotal + 0.001 < remaining) {
+      setPaymentFormError("Only bulk orders can be paid partially.");
+      return;
+    }
+
+    setIsRecordingPayment(true);
+    setPaymentFormError("");
+    try {
+      await api.post(`/orders/${payingOrder.id}/payments`, {
+        payments: paymentLines.map((line) => ({
+          payment_method: line.payment_method,
+          amount: Number(line.amount),
+          transaction_reference: line.transaction_reference?.trim() || null,
+        })),
+      });
+      setPayingOrder(null);
+      setPaymentLines([]);
+      fetchOrders();
+    } catch (error) {
+      setPaymentFormError(
+        error.response?.data?.message ||
+        Object.values(error.response?.data?.errors || {}).flat().join(" ") ||
+        "Unable to record this payment. Please try again.",
+      );
+    } finally {
+      setIsRecordingPayment(false);
+    }
   };
 
   const status = [
@@ -934,6 +1321,8 @@ export const Orders = () => {
     { value: "preparing", label: "Preparing" },
     { value: "ready", label: "Ready" },
     { value: "served", label: "Served" },
+    { value: "out_for_delivery", label: "Out for delivery" },
+    { value: "delivered", label: "Delivered" },
     { value: "completed", label: "Completed" },
     { value: "cancelled", label: "Cancelled" },
   ];
@@ -942,6 +1331,7 @@ export const Orders = () => {
     { value: "dine_in", label: "Dine In" },
     { value: "takeaway", label: "Takeaway" },
     { value: "delivery", label: "Delivery" },
+    { value: "bulk", label: "Bulk" },
   ];
 
   // const tables = [
@@ -1007,8 +1397,8 @@ export const Orders = () => {
     { key: "date", label: "Date", sortable: true },
     { key: "statusChip", label: "Status" },
     { key: "payment", label: "Payment" },
-    { key: "total", label: "Total" },
     { key: "netTotal", label: "Net Total" },
+    { key: "paid", label: "Paid" },
     { key: "due", label: "Due" },
   ];
 
@@ -1019,6 +1409,21 @@ export const Orders = () => {
       label: customer.name,
     })),
   ];
+
+  const cashReceivedForPayment = paymentLines
+    .filter((line) => line.payment_method === "cash")
+    .reduce((total, line) => total + Number(line.amount || 0), 0);
+  const nonCashPaymentTotal = paymentLines
+    .filter((line) => line.payment_method !== "cash")
+    .reduce((total, line) => total + Number(line.amount || 0), 0);
+  const cashChangeForPayment = Math.max(
+    0,
+    cashReceivedForPayment -
+      Math.min(
+        cashReceivedForPayment,
+        Math.max(0, Number(payingOrder?.balance_due || 0) - nonCashPaymentTotal),
+      ),
+  );
 
   return (
     <div>
@@ -1035,6 +1440,7 @@ export const Orders = () => {
           variant="primary"
           onClick={() => {
             setIsFormRole(true);
+            setIsItemsOnlyEdit(false);
             setShowAddOrder(true);
           }}
           startIcon={
@@ -1131,6 +1537,7 @@ export const Orders = () => {
         <Table
           columns={columns}
           data={filteredOrders}
+          onRowClick={(row) => handleViewOrder(row)}
           selectable={false}
           expandable={false}
           searchable={true}
@@ -1173,7 +1580,21 @@ export const Orders = () => {
                   label={`Actions for ${row.orderNo || "order"}`}
                   items={[
                     { label: "View order", onClick: () => handleViewOrder(row) },
-                    { label: "Change items", onClick: () => handleEditOrder(row) },
+                    ...(String(row.rawStatus || "").toLowerCase() === "confirmed" ? [{ label: "Print KOT", onClick: () => handlePrintKOT(row) }] : []),
+                    ...(["served", "delivered"].includes(String(row.rawStatus || "").toLowerCase()) ? [{ label: "Print Bill", onClick: () => handlePrintBill(row) }] : []),
+                    ...(getNextOrderStatus(row) ? [{
+                      label: getNextOrderStatus(row) === "out_for_delivery"
+                        ? "Out for delivery"
+                        : getNextOrderStatus(row) === "served"
+                          ? "Mark as served"
+                          : getNextOrderStatus(row) === "delivered"
+                            ? "Delivered"
+                          : getNextOrderStatus(row) === "completed"
+                            ? "Complete order"
+                            : `Move to ${formatText(getNextOrderStatus(row))}`,
+                      onClick: () => updateOrder(row, { status: getNextOrderStatus(row) }),
+                    }] : []),
+                    { label: "Change items", onClick: () => handleEditOrder(row, true) },
                     {
                       label: "Cancel order",
                       variant: "danger",
@@ -1182,13 +1603,28 @@ export const Orders = () => {
                     { label: "Pay for payment", onClick: () => handlePayOrder(row) },
                   ].filter((item) => {
                     const orderStatus = String(row.rawStatus || "").toLowerCase();
+                    if (item.label === "Pay for payment" && row.rawPaymentStatus === "paid") {
+                      return false;
+                    }
 
                     if (orderStatus === "draft") {
-                      return ["View order", "Cancel order"].includes(item.label);
+                      return ["View order", "Change items", "Cancel order"].includes(item.label);
                     }
 
                     if (orderStatus === "confirmed") {
-                      return ["View order", "Change items", "Pay for payment"].includes(item.label);
+                      return ["View order", "Print KOT", "Change items", "Pay for payment", "Move to Preparing"].includes(item.label);
+                    }
+
+                    if (["served", "delivered"].includes(orderStatus)) {
+                      return ["View order", "Print Bill", "Pay for payment", "Complete order"].includes(item.label);
+                    }
+
+                    if (orderStatus === "ready" && row.orderType === "delivery") {
+                      return ["View order", "Print Bill", "Pay for payment", "Out for delivery"].includes(item.label);
+                    }
+
+                    if (["preparing", "ready", "out_for_delivery"].includes(orderStatus)) {
+                      return ["View order", "Print Bill", "Pay for payment", "Move to Ready", "Mark as served", "Delivered"].includes(item.label);
                     }
 
                     if (orderStatus === "cancelled") {
@@ -1251,28 +1687,44 @@ export const Orders = () => {
       <Dialog
         isOpen={showAddOrder}
         onClose={handleCloseAddOrder}
-        title={isEditMode ? "Edit Order" : "Add Order"}
+        title={isItemsOnlyEdit ? "Change Order Items" : isEditMode ? "Edit Order" : "Add Order"}
         size="large"
         primaryButtonText={
-          isSubmitting ? "Saving..." : isEditMode ? "Update" : "Save"
+          isSubmitting
+            ? "Saving..."
+            : isItemsOnlyEdit
+              ? "Save Item Changes"
+              : isEditMode && editingOrder?.status !== "draft"
+              ? "Update"
+              : "Place Order"
         }
         secondaryButtonText="Cancel"
-        thirdButtonText="Draft"
-        showThirdButton={!isEditMode}
+        thirdButtonText="Save Draft"
+        showThirdButton={!isItemsOnlyEdit && (!isEditMode || editingOrder?.status === "draft")}
         primaryButtonDisabled={isSubmitting}
         secondaryButtonDisabled={isSubmitting}
         thirdButtonDisabled={isSubmitting}
-        onPrimaryButtonClick={handleSubmitOrder}
+        onPrimaryButtonClick={() =>
+          handleSubmitOrder(
+            isEditMode
+              ? isItemsOnlyEdit && editingOrder?.status === "draft"
+                ? "draft"
+                : editingOrder?.status === "draft"
+                ? "confirmed"
+                : formData.status || editingOrder?.status || "confirmed"
+              : "confirmed",
+          )
+        }
         onSecondaryButtonClick={handleCloseAddOrder}
         onThirdButtonClick={() => handleSubmitOrder("draft")}
       >
-        <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719]">
+        {!isItemsOnlyEdit && <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
 
           <h4 className="text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">
             Order Details
           </h4>
 
-          <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
+          <div className="mt-3.5 border-t border-slate-200 pt-3.5 dark:border-[#1F2226]">
             <div className="space-y-3.5">
               {/* Row 1 */}
               <div className="grid gap-3.5 md:grid-cols-3">
@@ -1300,22 +1752,28 @@ export const Orders = () => {
                       orderType,
                       tableNumber:
                         orderType === "dine_in" ? prev.tableNumber : "",
+                      seatCount:
+                        orderType === "dine_in" ? prev.seatCount : "",
                     }));
                     setFieldError("tableNumber", "");
                   }}
                 />
 
-                <TextField
-                  label="Seat Count"
-                  type="number" min="0"
-                  value={formData.seatCount}
-                  onChange={(e) => {
-                    setFormData({ ...formData, seatCount: e.target.value });
-                    setFieldError("seatCount", "");
-                  }}
-                  helperText={fieldErrors.seatCount || ""}
-                  error={!!fieldErrors.seatCount}
-                />
+                {formData.orderType === "dine_in" && (
+                  <NumberField
+                    label="Seat Count"
+                    min={1}
+                    max={selectedTableAvailableSeats || undefined}
+                    integerOnly
+                    value={formData.seatCount}
+                    onChange={(event) => {
+                      setFormData((current) => ({ ...current, seatCount: event.target.value }));
+                      setFieldError("seatCount", "");
+                    }}
+                    helperText={fieldErrors.seatCount || (selectedTableForForm ? `${selectedTableAvailableSeats} seat${selectedTableAvailableSeats === 1 ? "" : "s"} available at this table.` : "Select a table to see available seats.")}
+                    error={!!fieldErrors.seatCount}
+                  />
+                )}
               </div>
             </div>
             {/* row 2 */}
@@ -1381,10 +1839,21 @@ export const Orders = () => {
                   searchable
                   value={formData.tableNumber || ""}
                   options={tables
-                    .filter((table) => table.status === "available")
+                    .filter((table) => {
+                      const availableSeats = Number(table.available_seats || 0) +
+                        (editingOrder && String(editingOrder.table_id) === String(table.id) &&
+                        ["confirmed", "preparing", "ready", "served"].includes(editingOrder.status)
+                          ? Number(editingOrder.seat_count || 0)
+                          : 0);
+                      return availableSeats > 0 && ["available", "occupied"].includes(table.status);
+                    })
                     .map((table) => ({
                       value: table.id,
-                      label: `Table ${table.table_number} (${table.capacity} seats)`,
+                      label: `Table ${table.table_number} (${Number(table.available_seats || 0) +
+                        (editingOrder && String(editingOrder.table_id) === String(table.id) &&
+                        ["confirmed", "preparing", "ready", "served"].includes(editingOrder.status)
+                          ? Number(editingOrder.seat_count || 0)
+                          : 0)} seats available of ${table.capacity})`,
                     }))}
                   helperText={fieldErrors.tableNumber || ""}
                   error={!!fieldErrors.tableNumber}
@@ -1392,17 +1861,22 @@ export const Orders = () => {
                     setFormData((prev) => ({
                       ...prev,
                       tableNumber: e.target.value,
+                      seatCount: String(prev.tableNumber) === String(e.target.value)
+                        ? prev.seatCount
+                        : "",
                     }))
                   }
                 />
               )}
             </div>
           </div>
-        </div>
+        </div>}
 
-        <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719] mt-4">
-
-          <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
+          <h4 className="mb-3.5 border-b border-slate-200 pb-2 text-sm font-semibold text-gray-900 dark:border-[#1F2226] dark:text-[#F7F8F8]">
+            Add Menu Item
+          </h4>
+          <div>
             <div className="space-y-3.5">
               <SelectField
                 label="Menu Item "
@@ -1429,21 +1903,86 @@ export const Orders = () => {
                         ? String(selectedItem.price)
                         : "",
                   }));
+                  const defaultsByGroup = (selectedItem?.variantOptions ?? []).reduce((groups, option) => {
+                    const id = Number(option.variant_id);
+                    groups[id] ??= { max: Number(option.max_select ?? (option.selection_type === "single" ? 1 : Number.MAX_SAFE_INTEGER)), defaults: [] };
+                    if (option.is_default && groups[id].defaults.length < groups[id].max) groups[id].defaults.push(Number(option.id));
+                    return groups;
+                  }, {});
+                  const defaultIds = Object.values(defaultsByGroup).flatMap((group) => group.defaults);
+                  setSelectedVariantOptionIds(defaultIds);
+                  const defaultPrice = (selectedItem?.variantOptions ?? [])
+                    .filter((option) => defaultIds.includes(Number(option.id)))
+                    .reduce((sum, option) => sum + Number(option.additional_price || 0), 0);
+                  setFormData((prev) => ({
+                    ...prev,
+                    menuItem: selectedItemId,
+                    unitPrice: String(Number(selectedItem?.price || 0) + defaultPrice),
+                  }));
                   setFieldError("menuItem", "");
                   setFieldError("unitPrice", "");
+                  setFieldError("variantOptions", "");
                 }}
                 helperText={fieldErrors.menuItem || ""}
                 error={!!fieldErrors.menuItem}
               />
 
-              <div className="rounded border border-dashed border-slate-200 p-3.5 dark:border-[#1F2226]">
-                <p className="text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">
-                  Attributes Loader
-                </p>
-                <p className="mt-2 text-sm text-gray-600 dark:text-[#8A8F98]">
-                  Select a menu item to load its available attributes here.
-                </p>
-              </div>
+              {selectedMenuItemForForm && selectedVariantGroups.length > 0 && (
+                <div className="space-y-3 rounded-lg border border-slate-200 p-3.5 dark:border-[#1F2226]">
+                  {selectedVariantGroups.map((group) => {
+                    const groupSelected = selectedVariantOptionIds.filter((id) =>
+                      group.options.some((option) => Number(option.id) === id),
+                    );
+                    return (
+                      <fieldset key={group.id} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0 dark:border-[#1F2226]">
+                        <legend className="text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">{group.name}</legend>
+                        <p className="mb-2 text-xs text-gray-500 dark:text-[#8A8F98]">
+                          {group.min === group.max
+                            ? `Select ${group.min}${group.min === 1 ? " option" : " options"}`
+                            : `Select ${group.min}–${group.max === Number.MAX_SAFE_INTEGER ? "any" : group.max} options`}
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {group.selectionType === "multiple" ? (
+                            group.options.map((option) => {
+                              const isSelected = groupSelected.includes(Number(option.id));
+                              const isDisabled = !isSelected && groupSelected.length >= group.max;
+                              const priceLabel = Number(option.additional_price || 0) > 0
+                                ? `+${formatMoney(option.additional_price)}`
+                                : "Included";
+                              return (
+                                <CheckboxField
+                                  key={option.id}
+                                  checked={isSelected}
+                                  disabled={isDisabled}
+                                  label={`${option.name} (${priceLabel})`}
+                                  onChange={(event) => updateVariantSelection(group, option, event.target.checked)}
+                                />
+                              );
+                            })
+                          ) : (
+                            <RadioField
+                              name={`order-variant-${group.id}`}
+                              value={groupSelected[0] == null ? "" : String(groupSelected[0])}
+                              options={group.options.map((option) => ({
+                                value: String(option.id),
+                                label: `${option.name} (${Number(option.additional_price || 0) > 0 ? `+${formatMoney(option.additional_price)}` : "Included"})`,
+                              }))}
+                              onChange={(event) => {
+                                const option = group.options.find((entry) => String(entry.id) === event.target.value);
+                                if (option) updateVariantSelection(group, option, true);
+                              }}
+                            />
+                          )}
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                  {fieldErrors.variantOptions && <p className="text-xs text-red-500">{fieldErrors.variantOptions}</p>}
+                </div>
+              )}
+              {selectedMenuItemForForm && selectedVariantGroups.length === 0 && (
+                <p className="text-xs text-gray-500 dark:text-[#8A8F98]">This menu item has no selectable variants.</p>
+              )}
               <div className="grid w-full gap-3.5 md:grid-cols-2">
                 <TextField
                   label="Quantity"
@@ -1490,8 +2029,13 @@ export const Orders = () => {
                   }
                 />
                 <div className="flex items-end justify-end md:col-span-2">
+                  {editingOrderItemId && (
+                    <Button variant="secondary" onClick={handleCancelOrderItemEdit}>
+                      Cancel Edit
+                    </Button>
+                  )}
                   <Button variant="primary" onClick={handleAddOrderItem}>
-                    Add
+                    {editingOrderItemId ? "Update Item" : "Add"}
                   </Button>
                 </div>
               </div>
@@ -1499,9 +2043,7 @@ export const Orders = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719] mt-4">
-
-          <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719] mt-4">
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
             <div className="mb-3 flex items-center justify-between gap-2.5">
               <div>
                 <h4 className="text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">
@@ -1547,6 +2089,7 @@ export const Orders = () => {
                         </div>
                       )}
                       <span className="font-semibold">{item.name}</span>
+                      {item.variantLabel && <span className="text-xs text-gray-500 dark:text-[#8A8F98]">{item.variantLabel}</span>}
                     </div>
                   ),
                   quantity: item.quantity,
@@ -1558,6 +2101,15 @@ export const Orders = () => {
                 pagination={false}
                 actionsAlign="right"
                 actions={() => [
+                  {
+                    label: "Edit item",
+                    onClick: (item) => handleEditOrderItem(item.id),
+                    icon: (
+                      <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+                      </svg>
+                    ),
+                  },
                   {
                     label: "Remove item",
                     onClick: (item) => handleRemoveOrderItem(item.id),
@@ -1580,8 +2132,8 @@ export const Orders = () => {
                 ]}
               />
             )}
-          </div>
         </div>
+        {!isItemsOnlyEdit && <>
         <div className="mt-4 grid gap-3.5 md:grid-cols-2">
           <TextField
             label="Service Charge"
@@ -1614,8 +2166,7 @@ export const Orders = () => {
             }
           />
         </div>
-        <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719] mt-4">
-          <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719] mt-4">
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
 
             <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-sm dark:border-[#1F2226]">
               <span className="font-medium text-gray-700 dark:text-[#D0D6E0]">
@@ -1626,7 +2177,7 @@ export const Orders = () => {
               </span>
             </div>
 
-            <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
+            <div className="mt-4 border-t border-slate-200 pt-3.5 dark:border-[#1F2226]">
               <div className="mb-3">
                 <h4 className="text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">
                   Apply Order Discount
@@ -1667,55 +2218,11 @@ export const Orders = () => {
                 </span>
               </div>
             </div>
-          </div>
         </div>
-        <div className="mt-4 rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719]">
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
           <h4 className="mb-3 text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">
             Order Summary
           </h4>
-          {orderItems.length > 0 && (
-            <Table
-              columns={[
-                { key: "item", label: "Item" },
-                { key: "quantity", label: "Quantity" },
-                { key: "unitPrice", label: "Unit Price" },
-                { key: "totalPrice", label: "Total Price" },
-                { key: "itemDiscount", label: "Item Discount" },
-                { key: "netPrice", label: "Net Price" },
-              ]}
-              data={orderItems.map((item) => ({
-                id: item.id,
-                item: (
-                  <div className="flex items-center gap-2.5">
-                    {item.image ? (
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        className="h-10 w-10 rounded-lg object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-amber-300 to-orange-500 text-xs font-bold text-white">
-                        {item.name?.slice(0, 2)?.toUpperCase() || "IT"}
-                      </div>
-                    )}
-                    <span className="font-semibold">{item.name}</span>
-                  </div>
-                ),
-                quantity: item.quantity,
-                unitPrice: formatMoney(item.unitPrice),
-                totalPrice: formatMoney(
-                  Number(item.unitPrice || 0) * Number(item.quantity || 0),
-                ),
-                itemDiscount: formatMoney(
-                  Number(item.discountAppliedPerUnit || 0) *
-                  Number(item.quantity || 0),
-                ),
-                netPrice: formatMoney(item.netPrice),
-              }))}
-              pagination={false}
-              actionsAlign="right"
-            />
-          )}
           <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-[#1F2226] dark:bg-[#121314]">
             <div className="divide-y divide-slate-200 dark:divide-[#1F2226]">
               <div className="flex items-center justify-between px-3.5 py-2.5 text-sm">
@@ -1757,7 +2264,107 @@ export const Orders = () => {
             </div>
           </div>
         </div>
+        </>}
 
+      </Dialog>
+
+      <Dialog
+        isOpen={!!payingOrder}
+        onClose={() => !isRecordingPayment && setPayingOrder(null)}
+        title="Record Payment"
+        size="medium"
+        primaryButtonText={isRecordingPayment ? "Recording..." : "Record Payment"}
+        primaryButtonDisabled={isRecordingPayment || paymentLines.length === 0}
+        secondaryButtonDisabled={isRecordingPayment}
+        onPrimaryButtonClick={submitOrderPayments}
+        onSecondaryButtonClick={() => setPayingOrder(null)}
+      >
+        {payingOrder && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-[#27292D]">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-[#8A8F98]">Order</p>
+                <p className="mt-1 font-semibold text-slate-900 dark:text-[#F7F8F8]">{payingOrder.order_number}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-slate-500 dark:text-[#8A8F98]">Remaining balance</p>
+                <p className="text-lg font-bold tabular-nums text-indigo-700 dark:text-[#B7BEFF]">{formatMoney(payingOrder.balance_due)}</p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {paymentLines.map((line, index) => (
+                <div key={index} className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-[#27292D]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-[#F7F8F8]">Payment {index + 1}</p>
+                    {paymentLines.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}
+                        className="text-xs font-medium text-red-600 hover:text-red-700 dark:text-red-400"
+                      >Remove</button>
+                    )}
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <SelectField
+                      label="Payment method"
+                      required
+                      value={line.payment_method}
+                      options={[
+                        { value: "cash", label: "Cash" },
+                        { value: "card", label: "Card" },
+                        { value: "online", label: "Online" },
+                      ]}
+                      onChange={(event) => setPaymentLines((current) => current.map((entry, lineIndex) => lineIndex === index ? { ...entry, payment_method: event.target.value } : entry))}
+                    />
+                    <NumberField
+                      label={line.payment_method === "cash" ? "Cash received" : "Amount"}
+                      required
+                      min={0.01}
+                      max={line.payment_method === "cash" ? undefined : Number(payingOrder.balance_due || 0)}
+                      decimals={2}
+                      value={line.amount}
+                      onChange={(event) => setPaymentLines((current) => current.map((entry, lineIndex) => lineIndex === index ? { ...entry, amount: event.target.value } : entry))}
+                    />
+                  </div>
+                  {line.payment_method === "cash" && <div className="space-y-1"><p className="text-xs text-slate-500">Suggested cash amounts</p><div className="flex flex-wrap gap-2">{cashAmountSuggestions(Math.max(0, Number(payingOrder.balance_due || 0) - paymentLines.filter((entry, lineIndex) => entry.payment_method !== "cash" || lineIndex !== index).reduce((sum, entry) => sum + Number(entry.amount || 0), 0))).map((amount) => <button key={amount} type="button" onClick={() => setPaymentLines((current) => current.map((entry, lineIndex) => lineIndex === index ? { ...entry, amount: amount.toFixed(2) } : entry))} className="rounded-full border border-slate-300 px-3 py-1 text-xs font-medium hover:border-indigo-500 hover:bg-indigo-50 dark:border-[#383B40] dark:hover:bg-[#25283B]">{formatMoney(amount)}</button>)}</div></div>}
+                  {(line.payment_method === "card" || line.payment_method === "online") && (
+                    <TextField
+                      label="Transaction reference (optional)"
+                      value={line.transaction_reference}
+                      onChange={(event) => setPaymentLines((current) => current.map((entry, lineIndex) => lineIndex === index ? { ...entry, transaction_reference: event.target.value } : entry))}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <Button
+              variant="secondary"
+              onClick={() => setPaymentLines((current) => [...current, { payment_method: "card", amount: "", transaction_reference: "" }])}
+            >Add another payment method</Button>
+
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-sm dark:border-[#27292D]">
+              <span className="text-slate-600 dark:text-[#D0D6E0]">Amount applied to bill</span>
+              <span className="font-semibold tabular-nums text-slate-900 dark:text-[#F7F8F8]">
+                {formatMoney(
+                  paymentLines.filter((line) => line.payment_method !== "cash").reduce((total, line) => total + Number(line.amount || 0), 0)
+                  + Math.min(
+                    paymentLines.filter((line) => line.payment_method === "cash").reduce((total, line) => total + Number(line.amount || 0), 0),
+                    Math.max(0, Number(payingOrder.balance_due || 0) - paymentLines.filter((line) => line.payment_method !== "cash").reduce((total, line) => total + Number(line.amount || 0), 0)),
+                  ),
+                )}
+              </span>
+            </div>
+            {paymentLines.some((line) => line.payment_method === "cash") && (
+              <div className="flex items-center justify-between text-sm text-emerald-700">
+                <span>Change given</span>
+                <span>{formatMoney(cashChangeForPayment)}</span>
+              </div>
+            )}
+            {paymentFormError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">{paymentFormError}</p>}
+          </div>
+        )}
       </Dialog>
 
       <Dialog
@@ -2057,11 +2664,11 @@ export const Orders = () => {
         title="Order Details"
         size="large"
         showFooter={viewOrder?.status === "draft"}
-        primaryButtonText="Confirm"
-        secondaryButtonText="Cancel"
+        primaryButtonText="Continue Draft"
+        secondaryButtonText="Delete Draft"
         onPrimaryButtonClick={async () => {
-          await updateOrder(viewOrder, { status: "confirmed" });
           setShowViewOrder(false);
+          await handleEditOrder(viewOrder);
         }}
         onSecondaryButtonClick={async () => {
           if (!window.confirm("Cancel and delete this draft order?")) return;
@@ -2081,99 +2688,172 @@ export const Orders = () => {
         }}
       >
         {viewOrder && (
-          <div className="space-y-5">
-            <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719]">
-              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                {[
-                  ["Order Number", viewOrder.order_number],
-                  ["Customer Name", customerName(viewOrder.customer)],
-                  ["Branch Name", viewOrder.branch?.name],
-                  ["Status", formatText(viewOrder.status)],
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 dark:border-[#1F2226] dark:bg-[#121314]">
-                    <p className="text-xs font-medium uppercase text-gray-500 dark:text-[#8A8F98]">{label}</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">{value || "N/A"}</p>
-                  </div>
-                ))}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-3 dark:border-[#27292D]">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-[#8A8F98]">Order</p>
+                <h3 className="mt-1 text-lg font-semibold text-slate-950 dark:text-[#F7F8F8]">{viewOrder.order_number || `#${viewOrder.id}`}</h3>
+                <p className="mt-0.5 text-sm text-slate-600 dark:text-[#D0D6E0]">{customerName(viewOrder.customer)} <span className="px-1 text-slate-400">·</span> {viewOrder.branch?.name || "No branch"}</p>
               </div>
+              <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 dark:bg-[#1D2034] dark:text-[#B7BEFF]">{formatText(viewOrder.status)}</span>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719]">
-              <h4 className="mb-3 text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">Order Summary</h4>
-              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  ["Order Type", formatText(viewOrder.order_type)],
-                  ["Table", viewOrder.table?.table_number || viewOrder.table?.name],
-                  ["Seat Count", viewOrder.seatCount],
-                  ["Order At", formatDate(viewOrder.ordered_at || viewOrder.created_at)],
-                  ["Customer Note", viewOrder.customer_note],
-                  ["Internal Note", viewOrder.internal_note],
-                  ...(viewOrder.status === "confirmed"
-                    ? [["Confirm At", formatDate(viewOrder.confirm_at || viewOrder.confirmed_at)]]
-                    : []),
-                  ...(viewOrder.status === "completed"
-                    ? [["Completed At", formatDate(viewOrder.completed_at)]]
-                    : []),
-                  ...(viewOrder.status === "cancelled"
-                    ? [
-                      ["Cancel At", formatDate(viewOrder.cancellation_at || viewOrder.cancelled_at)],
-                      ["Cancellation Reason", viewOrder.cancellation_reason],
-                    ]
-                    : []),
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 dark:border-[#1F2226] dark:bg-[#121314]">
-                    <p className="text-xs font-medium uppercase text-gray-500 dark:text-[#8A8F98]">{label}</p>
-                    <p className="mt-1 break-words text-sm font-medium text-gray-900 dark:text-[#F7F8F8]">{value || "N/A"}</p>
-                  </div>
-                ))}
+            {getOrderLifecycleSteps(viewOrder).findIndex((step) => step.status === String(viewOrder.status || "").toLowerCase()) >= 0 && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#1F2226] dark:bg-[#121314]">
+                <Stepper
+                  steps={getOrderLifecycleSteps(viewOrder).map((step) => ({
+                    ...step,
+                    label: (
+                      <span className="inline-flex max-w-full items-baseline gap-1">
+                        <span>{step.label}</span>
+                        <span className="text-[9px] font-normal text-slate-500 dark:text-[#8A8F98]">
+                          {formatDateTime(viewOrder[step.timestampField]) || "—"}
+                        </span>
+                      </span>
+                    ),
+                  }))}
+                  activeStep={getOrderLifecycleSteps(viewOrder).findIndex((step) => step.status === String(viewOrder.status || "").toLowerCase())}
+                  variant="default"
+                  compact
+                  clickable={false}
+                />
               </div>
-            </div>
+            )}
 
-            <div className="rounded-xl border border-slate-200 bg-gray-50 p-3.5 dark:border-[#1F2226] dark:bg-[#161719]">
-              <h4 className="mb-3 text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">Bill Summary</h4>
-              <Table
-                columns={[
-                  { key: "item", label: "Item" },
-                  { key: "quantity", label: "Quantity" },
-                  { key: "unitPrice", label: "Unit Price" },
-                  { key: "itemDiscount", label: "Item Discount" },
-                  { key: "netPrice", label: "Net Price" },
-                ]}
-                data={(viewOrder.items || []).map((item) => {
-                  const unitPrice = Number(item.unit_price || 0);
-                  const quantity = Number(item.quantity || 0);
-                  const discount = Number(item.discount || 0) * quantity;
-
-                  return {
-                    id: item.id,
-                    item: item.menuItem?.name || item.menu_item?.name || item.name || `Item #${item.menu_item_id}`,
-                    quantity,
-                    unitPrice: formatMoney(unitPrice),
-                    itemDiscount: formatMoney(discount),
-                    netPrice: formatMoney(Number(item.total_price || 0) - discount),
-                  };
-                })}
-                pagination={false}
-                actionsAlign="right"
-              />
-              <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  ["Payment Status", formatText(viewOrder.payment_status || "unpaid")],
-                  ["Subtotal", formatMoney(viewOrder.sub_total ?? viewOrder.subtotal)],
-                  ["Discount Total", formatMoney(viewOrder.discount_total)],
-                  ["Tax Total", formatMoney(viewOrder.tax_total)],
-                  ["Service Charge Total", formatMoney(viewOrder.service_charge_total)],
-                  ["Grand Total", formatMoney(viewOrder.grand_total)],
-                  ["Paid Total", formatMoney(viewOrder.paid_total)],
-                  ["Balance Due", formatMoney(viewOrder.balance_due)],
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 dark:border-[#1F2226] dark:bg-[#121314]">
-                    <p className="text-xs font-medium uppercase text-gray-500 dark:text-[#8A8F98]">{label}</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900 dark:text-[#F7F8F8]">{value || "N/A"}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <Accordion
+              allowMultiple
+              iconPosition="right"
+              defaultExpanded={[0, 1, 2]}
+              variant="outlined"
+              items={[
+                {
+                  title: <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1"><span>Items</span><span className="text-xs font-normal text-slate-500 dark:text-[#8A8F98]">{viewOrder.items?.length || 0} line items <span className="px-1">·</span> {formatMoney(viewOrder.grand_total)}</span></div>,
+                  content: (
+                    <Table
+                      columns={[
+                        { key: "item", label: "Item" },
+                        { key: "quantity", label: "Qty" },
+                        { key: "unitPrice", label: "Unit Price" },
+                        { key: "itemDiscount", label: "Discount" },
+                        { key: "netPrice", label: "Line Total" },
+                      ]}
+                      data={(viewOrder.items || []).map((item) => {
+                        const unitPrice = Number(item.unit_price || 0);
+                        const quantity = Number(item.quantity || 0);
+                        const discount = Number(item.discount || 0) * quantity;
+                        const menuItem = item.menuItem || item.menu_item;
+                        const imagePath = menuItem?.images?.find((image) => image.is_primary)?.image_path
+                          || menuItem?.images?.[0]?.image_path
+                          || menuItem?.image_path
+                          || menuItem?.image;
+                        const itemName = menuItem?.name || item.name || `Item #${item.menu_item_id}`;
+                        return {
+                          id: item.id,
+                          item: (
+                            <div className="flex min-w-44 items-center gap-3">
+                              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-[#1B1D20]">
+                                {imagePath && (
+                                  <img
+                                    src={storageUrl(imagePath)}
+                                    alt={itemName}
+                                    className="h-full w-full object-cover"
+                                    onError={(event) => {
+                                      event.currentTarget.classList.add("hidden");
+                                      event.currentTarget.nextElementSibling.classList.remove("hidden");
+                                    }}
+                                  />
+                                )}
+                                <div className={`absolute inset-0 flex items-center justify-center text-slate-400 dark:text-[#8A8F98] ${imagePath ? "hidden" : ""}`}>
+                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-5 w-5" aria-hidden="true">
+                                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                                    <circle cx="8.5" cy="9" r="1.5" />
+                                    <path d="m21 15-5-5L5 20" />
+                                  </svg>
+                                </div>
+                              </div>
+                              <span className="font-medium">{itemName}</span>
+                            </div>
+                          ),
+                          quantity,
+                          unitPrice: formatMoney(unitPrice),
+                          itemDiscount: formatMoney(discount),
+                          netPrice: formatMoney(Number(item.total_price || 0) - discount),
+                        };
+                      })}
+                      pagination={false}
+                      actionsAlign="right"
+                    />
+                  ),
+                },
+                {
+                  title: "Order information",
+                  content: (
+                    <dl className="divide-y divide-slate-100 dark:divide-[#27292D]">
+                      {[
+                        ["Order type", formatText(viewOrder.order_type)],
+                        ["Table", viewOrder.table?.table_number || viewOrder.table?.name],
+                        ["Seats", viewOrder.seat_count],
+                        ["Placed at", formatDate(viewOrder.ordered_at || viewOrder.created_at)],
+                        ...(viewOrder.status === "confirmed" ? [["Confirmed at", formatDate(viewOrder.confirm_at || viewOrder.confirmed_at)]] : []),
+                        ...(viewOrder.status === "completed" ? [["Completed at", formatDate(viewOrder.completed_at)]] : []),
+                        ...(viewOrder.status === "out_for_delivery" ? [["Out for delivery at", formatDate(viewOrder.out_for_delivery_at)]] : []),
+                        ...(viewOrder.status === "delivered" ? [["Delivered at", formatDate(viewOrder.delivered_at)]] : []),
+                        ...(viewOrder.status === "cancelled" ? [["Cancelled at", formatDate(viewOrder.cancellation_at || viewOrder.cancelled_at)], ["Cancellation reason", viewOrder.cancellation_reason]] : []),
+                        ["Customer note", viewOrder.customer_note],
+                        ["Internal note", viewOrder.internal_note],
+                      ].filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) => (
+                        <div key={label} className="grid gap-1 py-2.5 sm:grid-cols-[10rem_1fr] sm:gap-4">
+                          <dt className="text-xs font-medium text-slate-500 dark:text-[#8A8F98]">{label}</dt>
+                          <dd className="break-words text-sm text-slate-900 dark:text-[#F7F8F8]">{value || "—"}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ),
+                },
+                {
+                  title: <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1"><span>Payment</span><span className="text-xs font-normal text-slate-500 dark:text-[#8A8F98]">{formatText(viewOrder.payment_status || "unpaid")} <span className="px-1">·</span> Balance due {formatMoney(viewOrder.balance_due)}</span></div>,
+                  content: (
+                    <div>
+                      <dl className="divide-y divide-slate-100 dark:divide-[#27292D]">
+                        {[
+                          ["Subtotal", formatMoney(viewOrder.subtotal ?? viewOrder.sub_total)],
+                          ["Discounts", formatMoney(viewOrder.discount_total)],
+                          ["Tax", formatMoney(viewOrder.tax_total)],
+                          ["Service charge", formatMoney(viewOrder.service_charge_total)],
+                          ["Paid", formatMoney(viewOrder.paid_total)],
+                          ["Balance due", formatMoney(viewOrder.balance_due)],
+                        ].map(([label, value]) => (
+                          <div key={label} className="flex items-center justify-between gap-4 py-2.5">
+                            <dt className="text-sm text-slate-600 dark:text-[#D0D6E0]">{label}</dt>
+                            <dd className="text-sm font-medium tabular-nums text-slate-900 dark:text-[#F7F8F8]">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <div className="mt-3 flex items-center justify-between gap-4 border-t-2 border-slate-200 pt-3 dark:border-[#41444A]">
+                        <span className="font-semibold text-slate-900 dark:text-[#F7F8F8]">Grand total</span>
+                        <span className="text-xl font-bold tabular-nums text-indigo-700 dark:text-[#B7BEFF]">{formatMoney(viewOrder.grand_total)}</span>
+                      </div>
+                      {viewOrder.payments?.length > 0 && (
+                        <div className="mt-4 border-t border-slate-200 pt-3 dark:border-[#27292D]">
+                          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-[#8A8F98]">Recorded payments</h4>
+                          <dl className="divide-y divide-slate-100 dark:divide-[#27292D]">
+                            {viewOrder.payments.map((payment) => (
+                              <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                <div>
+                                  <dt className="text-sm font-medium text-slate-900 dark:text-[#F7F8F8]">{formatText(payment.payment_method)}</dt>
+                                  {payment.transaction_reference && <dd className="text-xs text-slate-500 dark:text-[#8A8F98]">Ref: {payment.transaction_reference}</dd>}
+                                </div>
+                                <dd className="text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F7F8F8]">{formatMoney(payment.amount)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </div>
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </Dialog>

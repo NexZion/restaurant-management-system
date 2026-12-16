@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use App\Models\Order;
 use App\Models\RestaurantTable;
 use App\Http\Requests\StoreRestaurantTableRequest;
 use App\Http\Requests\UpdateRestaurantTableRequest;
@@ -21,16 +22,40 @@ class RestaurantTableController extends Controller
             ], 401);
         }
 
-        if (!in_array($user->role_id, [1, 2])) {
+        if ((int) ($user->role?->access_level ?? 0) < 40) {
             return response()->json([
                 'success' => false,
-                'message' => 'Only Admin or Manager can view tables'
+                'message' => 'You do not have permission to view tables'
             ], 403);
         }
 
+        $tables = RestaurantTable::withSum([
+            'orders as occupied_seats' => fn ($query) => $query
+                ->whereDoesntHave('tables')
+                ->where('order_type', 'dine_in')
+                ->whereIn('status', Order::TABLE_OCCUPYING_STATUSES),
+        ], 'seat_count')->latest()->get();
+        $assignedSeats = \Illuminate\Support\Facades\DB::table('order_restaurant_table as ort')
+            ->join('orders', 'orders.id', '=', 'ort.order_id')
+            ->where('orders.order_type', 'dine_in')
+            ->whereIn('orders.status', Order::TABLE_OCCUPYING_STATUSES)
+            ->selectRaw('ort.restaurant_table_id, SUM(ort.seat_count) as occupied_seats')
+            ->groupBy('ort.restaurant_table_id')->pluck('occupied_seats', 'restaurant_table_id');
+        $tables->each(function (RestaurantTable $table) use ($assignedSeats) {
+            $table->setAttribute('assigned_occupied_seats', (int) ($assignedSeats[$table->id] ?? 0));
+        });
+
         return response()->json([
             'success' => true,
-            'data' => RestaurantTable::latest()->get()
+            'data' => $tables->each(function (RestaurantTable $table) {
+                    $occupiedSeats = (int) ($table->occupied_seats ?? 0) + (int) ($table->assigned_occupied_seats ?? 0);
+                    $table->setAttribute('occupied_seats', $occupiedSeats);
+                    $isBookable = in_array($table->status, ['available', 'occupied'], true);
+                    $table->setAttribute(
+                        'available_seats',
+                        $isBookable ? max(0, (int) $table->capacity - $occupiedSeats) : 0
+                    );
+                })
         ]);
     }
     public function show(Request $request,string $id)

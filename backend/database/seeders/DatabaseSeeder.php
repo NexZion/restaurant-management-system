@@ -25,11 +25,14 @@ class DatabaseSeeder extends Seeder
             MenuItemSeeder::class,
             VariantSeeder::class,
             CustomerSeeder::class,
+            SupplierSeeder::class,
             MenuItemImageSeeder::class,
             MenuSeeder::class,
+            InventoryRecipeSeeder::class,
             RestaurantTableSeeder::class,
             OrderSeeder::class,
             OrderItemSeeder::class,
+            OrderPaymentSeeder::class,
             
         ]);
     }

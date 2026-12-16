@@ -2,41 +2,21 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
 use App\Models\Role;
+use Illuminate\Database\Seeder;
 
 class RoleSeeder extends Seeder
 {
     public function run(): void
     {
-        Role::create([
-            'name' => 'Admin',
-            'description' => 'Full access to all system features and settings',
-            'access_level' => 100
-        ]);
-        Role::create([
-            'name' => 'Manager',
-            'description' => 'Access to manage branches, users, and view reports',
-            'access_level' => 80
-        ]);
-
-        Role::create([
-            'name' => 'Cashier',
-            'description' => 'Access to process orders and manage payments',
-            'access_level' => 60
-        ]);
-
-        Role::create([
-            'name' => 'Kitchen',
-            'description' => 'Access to view and manage orders in the kitchen',
-            'access_level' => 50
-        ]);
-
-        Role::create([
-            'name' => 'Waiter',
-            'description' => 'Access to manage tables and take orders',
-            'access_level' => 40
-        ]);
-
+        foreach ([
+            ['name' => 'Admin', 'access_level' => 100, 'description' => 'Full access to all system features and settings'],
+            ['name' => 'Manager', 'access_level' => 80, 'description' => 'Branch operations, staff, catalog, and reports'],
+            ['name' => 'Cashier', 'access_level' => 60, 'description' => 'Orders, bills, and split payments'],
+            ['name' => 'Kitchen', 'access_level' => 50, 'description' => 'Kitchen order preparation workflow'],
+            ['name' => 'Waiter', 'access_level' => 40, 'description' => 'Dining tables and customer orders'],
+        ] as $role) {
+            Role::updateOrCreate(['name' => $role['name']], $role);
+        }
     }
 }

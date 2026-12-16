@@ -26,8 +26,6 @@ class UpdateRestaurantTableRequest extends FormRequest
             'section' => 'nullable|string|max:255',
 
             'status' => 'required|in:available,occupied,reserved,cleaning,out_of_service',
-
-            'is_active' => 'required|boolean'
         ];
     }
     public function messages(): array
@@ -41,8 +39,6 @@ class UpdateRestaurantTableRequest extends FormRequest
             'table_type.in' => 'Table type must be one of: normal, family, vip, private, outdoor',
             'status.required' => 'Status is required',
             'status.in' => 'Status must be one of: available, occupied, reserved, cleaning, out_of_service',
-            'is_active.required' => 'Is active is required',
-            'is_active.boolean' => 'Is active must be true or false'
         ];
     }
 }

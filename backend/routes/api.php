@@ -21,6 +21,8 @@ use App\Http\Controllers\Api\RawMaterialController;
 use App\Http\Controllers\Api\UnitController;
 use App\Http\Controllers\Api\RecipeController;
 use App\Http\Controllers\Api\VariantController;
+use App\Http\Controllers\Api\SupplierController;
+use App\Http\Controllers\Api\ReportController;
 /*
 |--------------------------------------------------------------------------
 | Authentication Routes
@@ -58,6 +60,8 @@ Route::middleware('auth:api')->group(function () {
     Route::apiResource('roles', RoleController::class);
     Route::apiResource('users', UserController::class);
     Route::apiResource('customers', CustomerController::class);
+    Route::apiResource('suppliers', SupplierController::class);
+    Route::get('/reports', [ReportController::class, 'index']);
     Route::apiResource('branches', BranchController::class);
     Route::post('/menu-categories/{id}/reassign-items', [MenuCategoryController::class, 'reassignItems']);
     Route::apiResource('menu-categories', MenuCategoryController::class);
@@ -80,7 +84,9 @@ Route::middleware('auth:api')->group(function () {
     Route::put('/menus/{menu}/items/{item}/order', [MenuMenuItemController::class, 'updateOrder']);
 
     Route::apiResource('restaurant-tables', RestaurantTableController::class);
+    Route::get('/kitchen/orders', [OrderController::class, 'kitchenQueue']);
     Route::apiResource('orders', OrderController::class);
+    Route::post('/orders/{order}/payments', [PaymentController::class, 'recordOrderPayments']);
 
     Route::get('/orders/{order}/items', [OrderItemController::class, 'getItems']);
     Route::post('/orders/{order}/items', [OrderItemController::class, 'addItem']);

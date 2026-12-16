@@ -19,7 +19,13 @@ class RestaurantTable extends Model
     ];
 
     public function orders()
-{
-    return $this->hasMany(Order::class);
-}
+    {
+        return $this->hasMany(Order::class, 'table_id');
+    }
+
+    public function assignedOrders()
+    {
+        return $this->belongsToMany(Order::class, 'order_restaurant_table')
+            ->withPivot('seat_count')->withTimestamps();
+    }
 }

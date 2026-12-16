@@ -2,96 +2,36 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
+use App\Models\Branch;
+use App\Models\Role;
 use App\Models\User;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 class UserSeeder extends Seeder
 {
     public function run(): void
     {
-    User::create([
-    'name' => 'Admin',
-    'username' => 'admin',
+        $branchIds = Branch::query()->orderBy('id')->pluck('id')->values();
+        $roles = ['admin' => 'Admin', 'manager' => 'Manager', 'cashier' => 'Cashier', 'kitchen' => 'Kitchen', 'waiter' => 'Waiter'];
 
-    'email' => 'admin@gmail.com',
-
-    'phone' => '0771234567',
-
-    'whatsapp' => '94771234567',
-
-    'password' => bcrypt('123456'),
-
-    'role_id' => 1,
-
-    'branch_id' => 4,
-
-    'pin' => '1111',
-
-    'image' => null,
-
-    'dob' => '1999-01-01',
-
-    'address' => 'Colombo',
-
-    'status' => 'active'
-]);
-  User::create([
-    'name' => 'Manager',
-    'username' => 'manager',
-
-    'email' => 'manager@gmail.com',
-
-    'phone' => '0772222222',
-
-    'whatsapp' => '94772222222',
-
-    'password' => bcrypt('123456'),
-
-    'role_id' => 2,
-
-    'branch_id' => 2,
-
-    'pin' => '3333',
-
-    'image' => null,
-
-    'dob' => '1998-05-10',
-
-    'address' => 'Kandy',
-
-    'status' => 'active'
-]);
-
-  User::create([
-    'name' => 'Waiter',
-    'username' => 'waiter',
-
-    'email' => 'waiter@gmail.com',
-
-    'phone' => '0770000000',
-
-    'whatsapp' => '94770000000',
-
-    'password' => bcrypt('123456'),
-
-    'role_id' => 3,
-
-    'branch_id' => 5,
-
-    'pin' => '2222',
-
-    'image' => null,
-
-    'dob' => '2000-05-10',
-
-    'address' => 'Negombo',
-
-    'status' => 'active'
-]);
-
-  user::factory()->count(10)->create();
-
-
-      
+        foreach ($roles as $username => $roleName) {
+            $role = Role::where('name', $roleName)->firstOrFail();
+            User::updateOrCreate(['username' => $username], [
+                'name' => ucfirst($username),
+                'email' => $username . '@example.test',
+                'phone' => '077123456' . array_search($username, array_keys($roles), true),
+                'whatsapp' => '9477123456' . array_search($username, array_keys($roles), true),
+                'password' => Hash::make('123456'),
+                'role_id' => $role->id,
+                'branch_id' => $branchIds->get(array_search($username, array_keys($roles), true) % max(1, $branchIds->count())),
+                'pin' => str_pad((string) (1111 + array_search($username, array_keys($roles), true)), 4, '0', STR_PAD_LEFT),
+                'dob' => '1995-01-01',
+                'address' => 'Sri Lanka',
+                'status' => 'active',
+                'failed_attempts' => 0,
+                'is_locked' => false,
+            ]);
+        }
     }
 }

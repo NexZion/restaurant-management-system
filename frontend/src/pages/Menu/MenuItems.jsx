@@ -55,6 +55,7 @@ export const MenuItems = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+  const [saveError, setSaveError] = useState("");
   const [viewingItem, setViewingItem] = useState(null);
   const [availabilityItem, setAvailabilityItem] = useState(null);
   const [availabilityBranchId, setAvailabilityBranchId] = useState("");
@@ -99,6 +100,7 @@ export const MenuItems = () => {
     setForm(emptyForm);
     setSelectedVariantGroupIds([]);
     setErrors({});
+    setSaveError("");
     setIsOpen(true);
   };
 
@@ -148,6 +150,7 @@ export const MenuItems = () => {
         ),
       ]);
       setErrors({});
+      setSaveError("");
       setIsOpen(true);
     } catch (error) {
       console.error("Unable to load menu item", error);
@@ -272,6 +275,8 @@ export const MenuItems = () => {
     }));
 
   const save = async () => {
+    setSaveError("");
+    setErrors({});
     const nextErrors = {};
     if (!form.name.trim()) nextErrors.name = "Name is required.";
     if (!form.sku.trim()) nextErrors.sku = "SKU is required.";
@@ -279,6 +284,15 @@ export const MenuItems = () => {
       nextErrors.menu_category_id = "Choose a category.";
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
+      return;
+    }
+
+    const oversizedImage = form.images.find((entry) => {
+      const image = entry instanceof File ? entry : entry?.image;
+      return image instanceof File && image.size > 5 * 1024 * 1024;
+    });
+    if (oversizedImage) {
+      setErrors((current) => ({ ...current, images: "Each image must be 5MB or smaller." }));
       return;
     }
 
@@ -303,9 +317,9 @@ export const MenuItems = () => {
     };
 
     setIsSubmitting(true);
+    let savedItem;
     try {
       delete payload.images;
-      let savedItem;
       if (editingId) {
         await api.put(`/menu-items/${editingId}`, payload);
         const { data } = await api.get(`/menu-items/${editingId}`);
@@ -314,6 +328,26 @@ export const MenuItems = () => {
         const { data } = await api.post("/menu-items", payload);
         savedItem = data.data;
       }
+    } catch (error) {
+      const responseErrors = error.response?.data?.errors ?? {};
+      const mappedErrors = Object.fromEntries(
+        Object.entries(responseErrors).map(([key, messages]) => [
+          key,
+          messages?.[0] ?? "Invalid value.",
+        ]),
+      );
+      setErrors(mappedErrors);
+      setSaveError(
+        Object.values(mappedErrors).join(" ") ||
+        error.response?.data?.message ||
+        "Unable to save menu item. Please check the entered values and try again.",
+      );
+      setIsSubmitting(false);
+      return;
+    }
+
+    setEditingId(savedItem.id);
+    try {
       const retainedImageIds = new Set(
         form.images
           .filter((image) => image.id)
@@ -347,7 +381,9 @@ export const MenuItems = () => {
           imagePayload.append("display_order", String(index));
           imagePayload.append("image", imageFile);
           await api.post("/menu-item-images", imagePayload, {
-            headers: { "Content-Type": "multipart/form-data" },
+            // Override axiosClient's JSON default so the browser adds the
+            // multipart boundary required for PHP to parse the uploaded file.
+            headers: { "Content-Type": undefined },
           });
         }
       }
@@ -355,14 +391,18 @@ export const MenuItems = () => {
       setIsOpen(false);
     } catch (error) {
       const responseErrors = error.response?.data?.errors ?? {};
-      setErrors(
-        Object.fromEntries(
-          Object.entries(responseErrors).map(([key, messages]) => [
-            key,
-            messages?.[0] ?? "Invalid value.",
-          ]),
-        ),
+      const details = Object.values(responseErrors)
+        .flat()
+        .filter(Boolean)
+        .join(" ");
+      setForm((current) => ({
+        ...current,
+        images: current.images.filter((image) => image?.id),
+      }));
+      setSaveError(
+        `Menu item saved, but its images could not be saved. ${details || error.response?.data?.message || "Check the image file and try again."}`,
       );
+      await loadData();
     } finally {
       setIsSubmitting(false);
     }
@@ -476,6 +516,11 @@ export const MenuItems = () => {
         onPrimaryButtonClick={save}
         onSecondaryButtonClick={() => setIsOpen(false)}
       >
+        {saveError && (
+          <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+            {saveError}
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="Name"
@@ -540,6 +585,7 @@ export const MenuItems = () => {
               maxImages={10}
               helperText="Drag images to change their display order. The first image is the primary image."
             />
+            {errors.images && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.images}</p>}
           </div>
           <div className="sm:col-span-2">
             <TextAreaField

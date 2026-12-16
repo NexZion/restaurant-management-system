@@ -17,6 +17,7 @@ export const TextField = ({
   showPasswordToggle = true, // Show/hide password toggle for password fields
   floatLabel = false,
   className = "",
+  inputRef = null,
   min,
   max,
 }) => {
@@ -98,6 +99,7 @@ export const TextField = ({
 
         {/* Input */}
         <input
+          ref={inputRef}
           style={{ fontSize: "13px" }}
           type={inputType}
           value={value}
@@ -881,9 +883,14 @@ export const SelectField = ({
   // Filter options based on search query
   const filteredOptions =
     searchable && searchQuery
-      ? options.filter((opt) =>
-          String(opt.label).toLowerCase().includes(searchQuery.toLowerCase()),
-        )
+      ? options.filter((opt) => {
+          const query = searchQuery.toLowerCase();
+          const digitQuery = searchQuery.replace(/\D/g, "");
+          const labelMatches = String(opt.label).toLowerCase().includes(query);
+          const searchText = String(opt.searchText || "").toLowerCase();
+          const phoneMatches = digitQuery.length > 0 && searchText.replace(/\D/g, "").includes(digitQuery);
+          return labelMatches || searchText.includes(query) || phoneMatches;
+        })
       : options;
 
   // Handle single/multiple value
@@ -956,6 +963,7 @@ export const SelectField = ({
   };
 
   const handleOpen = () => {
+    if (disabled) return;
     if (!isOpen) {
       updateDropdownPosition();
       setSearchQuery("");
@@ -1003,12 +1011,24 @@ export const SelectField = ({
         )}
 
         {/* Select Button */}
-        <button
+        <div
           ref={selectButtonRef}
-          type="button"
+          role="button"
+          tabIndex={disabled ? -1 : 0}
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
+          aria-disabled={disabled}
           style={{ fontSize: "13px" }}
-          disabled={disabled}
           onClick={handleOpen}
+          onKeyDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              (event.key === "Enter" || event.key === " ")
+            ) {
+              event.preventDefault();
+              handleOpen();
+            }
+          }}
           onFocus={() => setIsFocused(true)}
           onBlur={() => setIsFocused(false)}
           className={`
@@ -1078,7 +1098,7 @@ export const SelectField = ({
               d="M19 9l-7 7-7-7"
             />
           </svg>
-        </button>
+        </div>
 
         {/* Dropdown Menu */}
         {isOpen &&
