@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import lightModeLogo from "../assets/logo-light.png";
@@ -20,17 +20,32 @@ import { useTheme } from "../context/ThemeContext";
 import axiosClient from "../axiosClient";
 import { getStoredUser } from "../utils/authStorage";
 import { storageUrl } from "../utils/storageUrl";
+import { getActiveBranchId } from "../utils/permissions";
+
+const formatPhoneWithCountryCode = (value) => {
+  const phone = String(value || "").trim();
+  if (!phone) return "";
+  if (phone.startsWith("+")) return phone;
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) return phone;
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  if (digits.startsWith("94")) return `+${digits}`;
+  return `+94 ${digits.startsWith("0") ? digits.slice(1) : digits}`;
+};
+const splitPhoneWithCountryCode = (value) => {
+  const formatted = formatPhoneWithCountryCode(value);
+  const spacedMatch = formatted.match(/^(\+\d{1,4})\s+(.+)$/);
+  if (spacedMatch) return { countryCode: spacedMatch[1], number: spacedMatch[2] };
+  const sriLankaMatch = formatted.match(/^(\+94)(.*)$/);
+  if (sriLankaMatch) return { countryCode: sriLankaMatch[1], number: sriLankaMatch[2].trim() };
+  return { countryCode: "", number: formatted };
+};
 
 export const POSNewOrder = () => {
   const [menuItems, setMenuItems] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [tables, setTables] = useState([]);
-  const [branchId, setBranchId] = useState(
-    getStoredUser()?.branch_id ||
-      getStoredUser()?.branch?.id ||
-      localStorage.getItem("BRANCH_ID") ||
-      "",
-  );
+  const [branchId, setBranchId] = useState(() => getActiveBranchId() || getStoredUser()?.branch_id || "");
   const [loading, setLoading] = useState(true);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [orderError, setOrderError] = useState("");
@@ -168,7 +183,7 @@ export const POSNewOrder = () => {
         [customer.first_name, customer.last_name].filter(Boolean).join(" ") ||
         customer.customer_code ||
         `Customer #${customer.id}`
-      }${customer.phone ? ` · ${customer.phone}` : ""}`,
+      }${customer.phone ? ` · ${formatPhoneWithCountryCode(customer.phone)}` : ""}`,
       searchText: (() => {
         const digits = String(customer.phone || "").replace(/\D/g, "");
         const localNumber = digits.startsWith("94") ? `0${digits.slice(2)}` : digits;
@@ -192,7 +207,14 @@ export const POSNewOrder = () => {
   const [search, setSearch] = useState("");
   const [ordersSearch, setOrdersSearch] = useState("");
   const ordersSearchInputRef = useRef(null);
+  const orderActionMenuRef = useRef(null);
   const [customerId, setCustomerId] = useState("walk_in");
+  const [showDeliveryDetailsDialog, setShowDeliveryDetailsDialog] = useState(false);
+  const [useCustomerDetails, setUseCustomerDetails] = useState(false);
+  const [billingSameAsDelivery, setBillingSameAsDelivery] = useState(true);
+  const [deliveryDetails, setDeliveryDetails] = useState({ name: "", address_line1: "", address_line2: "", city: "", district: "", postal_code: "", phone: "" });
+  const [billingDetails, setBillingDetails] = useState({ name: "", address_line1: "", address_line2: "", city: "", district: "", postal_code: "", phone: "" });
+  const deliveryDialogSnapshotRef = useRef(null);
   const [orderType, setOrderType] = useState("dine_in");
   const [tableId, setTableId] = useState("");
   const [tableIds, setTableIds] = useState([]);
@@ -202,6 +224,65 @@ export const POSNewOrder = () => {
   const selectedCustomer = customers.find(
     (customer) => String(customer.id) === String(customerId),
   );
+  const emptyAddressDetails = () => ({ name: "", address_line1: "", address_line2: "", city: "", district: "", postal_code: "", phone: "" });
+  const getSelectedCustomerDetails = (customer) => ({
+    name: [customer?.first_name, customer?.last_name].filter(Boolean).join(" "),
+    address_line1: customer?.address_line1 || "",
+    address_line2: customer?.address_line2 || "",
+    city: customer?.city || "",
+    district: customer?.district || "",
+    postal_code: customer?.postal_code || "",
+    phone: customer?.phone || "",
+  });
+  const handleDeliveryCustomerChange = (event) => {
+    const nextId = event.target.value;
+    const nextCustomer = customers.find((customer) => String(customer.id) === String(nextId));
+    setCustomerId(nextId);
+    if (nextId === "walk_in") {
+      setUseCustomerDetails(false);
+      setDeliveryDetails(emptyAddressDetails());
+      setBillingDetails(emptyAddressDetails());
+      return;
+    }
+    if (useCustomerDetails) {
+      const details = getSelectedCustomerDetails(nextCustomer);
+      setDeliveryDetails(details);
+      setBillingDetails(details);
+    } else {
+      setDeliveryDetails(emptyAddressDetails());
+      setBillingDetails(emptyAddressDetails());
+    }
+  };
+  const handleUseCustomerDetailsChange = (event) => {
+    const checked = event.target.checked;
+    setUseCustomerDetails(checked);
+    if (!checked) {
+      setDeliveryDetails(emptyAddressDetails());
+      setBillingDetails(emptyAddressDetails());
+    } else if (selectedCustomer) {
+      const details = getSelectedCustomerDetails(selectedCustomer);
+      setDeliveryDetails(details);
+      setBillingDetails(details);
+    }
+  };
+  const openDeliveryDetailsDialog = () => {
+    deliveryDialogSnapshotRef.current = {
+      customerId, useCustomerDetails, billingSameAsDelivery,
+      deliveryDetails: { ...deliveryDetails }, billingDetails: { ...billingDetails },
+    };
+    setShowDeliveryDetailsDialog(true);
+  };
+  const cancelDeliveryDetailsDialog = () => {
+    const snapshot = deliveryDialogSnapshotRef.current;
+    if (snapshot) {
+      setCustomerId(snapshot.customerId);
+      setUseCustomerDetails(snapshot.useCustomerDetails);
+      setBillingSameAsDelivery(snapshot.billingSameAsDelivery);
+      setDeliveryDetails(snapshot.deliveryDetails);
+      setBillingDetails(snapshot.billingDetails);
+    }
+    setShowDeliveryDetailsDialog(false);
+  };
   const tableOptions = [
     { value: "", label: "Select a table" },
     ...tables
@@ -299,7 +380,7 @@ export const POSNewOrder = () => {
   )
     .map((id) => {
       const table = tables.find((entry) => String(entry.id) === String(id));
-      return table?.table_number || table?.name || `Table ${id}`;
+      return table?.table_number || String(id);
     })
     .join(" + ");
   const [orderItemsMode, setOrderItemsMode] = useState(null);
@@ -346,15 +427,14 @@ export const POSNewOrder = () => {
   const [isWhatsappDisabled, setIsWhatsappDisabled] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
 
-  const hasValidDeliveryDetails = Boolean(
-    selectedCustomer?.phone && selectedCustomer?.address_line1,
-  );
+  const hasValidDeliveryDetails = Boolean(deliveryDetails.name.trim() && deliveryDetails.phone.trim() && deliveryDetails.address_line1.trim() && deliveryDetails.city.trim());
+  const hasValidBillingDetails = Boolean(billingDetails.name.trim() && billingDetails.phone.trim() && billingDetails.address_line1.trim() && billingDetails.city.trim());
   const canPlaceCurrentOrder = Boolean(
     cart.length &&
       !isSubmittingOrder &&
       (editingDraftOrder?.branch_id || branchId) &&
       (orderType !== "dine_in" || hasValidDineInTables) &&
-      (orderType !== "delivery" || hasValidDeliveryDetails),
+      (orderType !== "delivery" || (hasValidDeliveryDetails && (billingSameAsDelivery || hasValidBillingDetails))),
   );
 
   const filteredItems = useMemo(
@@ -583,6 +663,29 @@ export const POSNewOrder = () => {
       document.removeEventListener("click", closeOrderActionMenus, true);
   }, [showOrdersDrawer]);
 
+  useLayoutEffect(() => {
+    if (!openOrderActionMenu || openOrderActionMenu.placement !== "below") {
+      return;
+    }
+
+    const menuRect = orderActionMenuRef.current?.getBoundingClientRect();
+    if (!menuRect || menuRect.bottom <= window.innerHeight - 8) return;
+
+    const aboveTop = openOrderActionMenu.anchorTop - menuRect.height - 4;
+    setOpenOrderActionMenu((current) =>
+      current?.id === openOrderActionMenu.id
+        ? {
+            ...current,
+            top:
+              aboveTop >= 8
+                ? aboveTop
+                : Math.max(8, window.innerHeight - menuRect.height - 8),
+            placement: aboveTop >= 8 ? "above" : "clamped",
+          }
+        : current,
+    );
+  }, [openOrderActionMenu]);
+
   const placeOrder = async (status = "confirmed") => {
     if (!cart.length || isSubmittingOrder) return;
     const orderStatus =
@@ -615,16 +718,8 @@ export const POSNewOrder = () => {
       }
     }
     if (orderStatus !== "draft" && orderType === "delivery") {
-      if (!selectedCustomer) {
-        setOrderError(
-          "Select or add a customer with delivery contact details before placing a delivery order.",
-        );
-        return;
-      }
-      if (!selectedCustomer.phone || !selectedCustomer.address_line1) {
-        setOrderError(
-          "The selected customer needs a phone number and delivery address before placing a delivery order.",
-        );
+      if (!hasValidDeliveryDetails || (!billingSameAsDelivery && !(billingDetails.name.trim() && billingDetails.phone.trim() && billingDetails.address_line1.trim() && billingDetails.city.trim()))) {
+        setOrderError("Complete the delivery and billing details before placing this delivery order.");
         return;
       }
     }
@@ -690,6 +785,8 @@ export const POSNewOrder = () => {
         branch_id: editingDraftOrder?.branch_id || branchId,
         order_source: "waiter_ordering",
         customer_id: customerId === "walk_in" ? null : Number(customerId),
+        delivery_details: orderType === "delivery" ? deliveryDetails : null,
+        billing_details: orderType === "delivery" ? (billingSameAsDelivery ? deliveryDetails : billingDetails) : null,
         order_type: orderType,
         table_id: assignedTableIds.length ? Number(assignedTableIds[0]) : null,
         table_ids: assignedTableIds.length ? assignedTableIds.map(Number) : null,
@@ -750,6 +847,10 @@ export const POSNewOrder = () => {
       }
       setCart([]);
       setCustomerId("walk_in");
+      setUseCustomerDetails(false);
+      setBillingSameAsDelivery(true);
+      setDeliveryDetails({ name: "", address_line1: "", address_line2: "", city: "", district: "", postal_code: "", phone: "" });
+      setBillingDetails({ name: "", address_line1: "", address_line2: "", city: "", district: "", postal_code: "", phone: "" });
       setTableId("");
       setTableIds([]);
       setSeatCount(1);
@@ -757,9 +858,15 @@ export const POSNewOrder = () => {
       if (status === "draft") setOrderType("dine_in");
       setEditingDraftOrder(null);
       setOrderItemsMode(null);
+      if (orderStatus !== "draft" && ["takeaway", "delivery"].includes(orderType)) {
+        navigate(
+          `/pos/billing?order_id=${encodeURIComponent(placedOrderId)}`,
+        );
+        return;
+      }
       await fetchPlacedOrders();
       await fetchTables();
-      if (orderStatus !== "draft" && ["takeaway", "delivery"].includes(orderType)) {
+      if (orderStatus !== "draft" && orderType === "delivery") {
         try {
           const orderResponse = await axiosClient.get(
             `/orders/${placedOrderId}`,
@@ -860,6 +967,13 @@ export const POSNewOrder = () => {
       setOrderItemsMode(itemsMode);
       setCustomerId(order.customer_id ? String(order.customer_id) : "walk_in");
       setOrderType(order.order_type || "dine_in");
+      if (order.order_type === "delivery") {
+        const delivery = Object.fromEntries(["name", "address_line1", "address_line2", "city", "district", "postal_code", "phone"].map((key) => [key, order[`delivery_${key}`] || ""]));
+        const billing = Object.fromEntries(["name", "address_line1", "address_line2", "city", "district", "postal_code", "phone"].map((key) => [key, order[`billing_${key}`] || ""]));
+        setDeliveryDetails(delivery);
+        setBillingDetails(billing);
+        setBillingSameAsDelivery(Object.keys(delivery).every((key) => delivery[key] === billing[key]));
+      }
       const assignedTableIds = (order.tables || []).map((table) =>
         String(table.id),
       );
@@ -1171,9 +1285,26 @@ export const POSNewOrder = () => {
       .join("");
     const logoUrl = isDarkMode ? darkModeLogo : lightModeLogo;
     printWindow.document.write(
-      `<!doctype html><html><head><title>Bill ${escape(order.order_number)}</title><style>@page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;margin:0}h1{text-align:center;font-size:19px;margin:0 0 4px}.logo{display:block;max-width:42mm;max-height:18mm;margin:0 auto 5px;object-fit:contain}.center{text-align:center}.meta{border-block:1px dashed #000;padding:8px 0;line-height:1.6}table{width:100%;border-collapse:collapse;margin:10px 0}th{text-align:left;border-bottom:1px solid #000;padding:4px 0}td{padding:6px 0;vertical-align:top;border-bottom:1px dotted #aaa}td.amount,th.amount{text-align:right;white-space:nowrap}small{display:block;font-size:10px;margin-top:3px}.totals{border-top:1px dashed #000;padding-top:6px}.row{display:flex;justify-content:space-between;padding:3px 0}.strong{font-weight:bold;font-size:14px;border-top:1px solid #000;margin-top:4px;padding-top:7px}.footer{text-align:center;border-top:1px dashed #000;margin-top:12px;padding-top:9px}</style></head><body><img class="logo" src="${escape(logoUrl)}" alt="Restaurant"><h1>${escape(order.branch?.name || "RECEIPT")}</h1><div class="center">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escape(order.order_number || `#${order.id}`)}<br><b>Type:</b> ${escape(String(order.order_type || "").replace(/_/g, " "))}<br><b>Date:</b> ${escape(new Date(order.ordered_at || order.created_at || Date.now()).toLocaleString())}<br><b>Customer:</b> ${escape(customerName(order.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${itemRows || '<tr><td colspan="2">No items</td></tr>'}</tbody></table><div class="totals">${row("Subtotal", subtotal)}${discount ? row("Discount", -discount) : ""}${tax ? row("Tax", tax) : ""}${serviceCharge ? row("Service charge", serviceCharge) : ""}${row("Total", total, true)}${paidRow}${cashReceivedRow}${changeRow}${balanceRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`,
+      `<!doctype html><html><head><title>Bill ${escape(order.order_number)}</title><style>@page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;margin:0}h1{text-align:center;font-size:19px;margin:0 0 4px}.logo{display:block;max-width:42mm;max-height:18mm;margin:0 auto 5px;object-fit:contain}.center{text-align:center}.meta{border-block:1px dashed #000;padding:8px 0;line-height:1.6}table{width:100%;border-collapse:collapse;margin:10px 0}th{text-align:left;border-bottom:1px solid #000;padding:4px 0}td{padding:6px 0;vertical-align:top;border-bottom:1px dotted #aaa}td.amount,th.amount{text-align:right;white-space:nowrap}small{display:block;font-size:10px;margin-top:3px}.totals{border-top:1px dashed #000;padding-top:6px}.row{display:flex;justify-content:space-between;padding:3px 0}.strong{font-weight:bold;font-size:14px;border-top:1px solid #000;margin-top:4px;padding-top:7px}.footer{text-align:center;border-top:1px dashed #000;margin-top:12px;padding-top:9px}</style></head><body><img class="logo" src="${escape(logoUrl)}" alt="Restaurant"><h1>${escape(order.branch?.name || "RECEIPT")}</h1><div class="center">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escape(order.order_number || `#${order.id}`)}<br><b>Type:</b> ${escape(String(order.order_type || "").replace(/_/g, " "))}<br><b>Date:</b> ${escape(new Date(order.ordered_at || order.created_at || Date.now()).toLocaleString())}<br><b>Customer:</b> ${escape(customerName(order.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${itemRows || '<tr><td colspan="2">No items</td></tr>'}</tbody></table><div class="totals">${row("Subtotal", subtotal)}${discount ? row("Discount", -discount) : ""}${tax ? row("Tax", tax) : ""}${serviceCharge ? row(order.order_type === "delivery" ? "Delivery charges" : "Service charge", serviceCharge) : ""}${row("Total", total, true)}${paidRow}${cashReceivedRow}${changeRow}${balanceRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`,
     );
     printWindow.document.close();
+  };
+
+  const closeOrderEditing = () => {
+    setCart([]);
+    setEditingDraftOrder(null);
+    setOrderItemsMode(null);
+    setCustomerId("walk_in");
+    setOrderType("dine_in");
+    setTableId("");
+    setTableIds([]);
+    setSeatCount(1);
+    setCustomerNote("");
+    setDeliveryDetails(emptyAddressDetails());
+    setBillingDetails(emptyAddressDetails());
+    setUseCustomerDetails(false);
+    setBillingSameAsDelivery(true);
+    setOrderError("");
   };
 
   const clearCurrentOrder = async () => {
@@ -1383,6 +1514,14 @@ export const POSNewOrder = () => {
         );
       setCustomers((current) => [newCustomer, ...current]);
       setCustomerId(String(newCustomer.id));
+      if (useCustomerDetails) {
+        const defaults = getSelectedCustomerDetails(newCustomer);
+        setDeliveryDetails(defaults);
+        setBillingDetails(defaults);
+      } else {
+        setDeliveryDetails(emptyAddressDetails());
+        setBillingDetails(emptyAddressDetails());
+      }
       resetCustomerDraft();
       setShowCustomerDialog(false);
     } catch (error) {
@@ -1540,113 +1679,143 @@ export const POSNewOrder = () => {
     setOpenOrderActionMenu(null);
     action();
   };
+  const currentCartSubtotal = cart.reduce(
+    (sum, line) =>
+      sum + Number(line.price || 0) * Number(line.quantity || 0),
+    0,
+  );
+  const currentCartDiscount = cart.reduce(
+    (sum, line) =>
+      sum + Number(line.discount || 0) * Number(line.quantity || 0),
+    0,
+  );
+  const priorItemDiscount = (editingDraftOrder?.items || []).reduce(
+    (sum, item) =>
+      sum + Number(item.discount || 0) * Number(item.quantity || 0),
+    0,
+  );
+  const remainingOrderDiscount = editingDraftOrder
+    ? Math.max(
+        0,
+        Number(editingDraftOrder.discount_total || 0) - priorItemDiscount,
+      )
+    : 0;
+  const isAppendingCartItems = orderItemsMode === "append";
+  const billSubtotal = isAppendingCartItems
+    ? Number(editingDraftOrder?.subtotal || 0) + currentCartSubtotal
+    : currentCartSubtotal;
+  const billDiscount = isAppendingCartItems
+    ? Number(editingDraftOrder?.discount_total || 0) + currentCartDiscount
+    : remainingOrderDiscount + currentCartDiscount;
+  const existingOrderTax = Number(editingDraftOrder?.tax_total || 0);
+  const billTax =
+    isAppendingCartItems && existingOrderTax > 0
+      ? Math.round((billSubtotal - billDiscount) * 0.18 * 100) / 100
+      : existingOrderTax;
+  const currentBillTotal = Math.max(
+    0,
+    billSubtotal -
+      billDiscount +
+      billTax +
+      Number(editingDraftOrder?.service_charge_total || 0),
+  );
 
   return (
     <main className="h-dvh w-full overflow-hidden bg-slate-50 text-gray-900 dark:bg-[#090A0B] dark:text-[#F7F8F8]">
-      <div className="flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#121314]">
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3.5 border-b border-slate-200 px-3.5 py-2.5 dark:border-[#1F2226]">
-          <div className="flex items-center gap-5">
-            <img
-              src={isDarkMode ? darkModeLogo : lightModeLogo}
-              alt="Restaurant"
-              className="h-9 w-auto max-w-36 object-contain"
-            />
+      <div className="relative flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#121314]">
+        <header className="pointer-events-none absolute inset-x-0 top-3 z-40 flex items-center justify-between px-3.5">
+          <img
+            src={isDarkMode ? darkModeLogo : lightModeLogo}
+            alt="Restaurant"
+            className="pointer-events-auto hidden h-9 w-auto max-w-36 object-contain sm:block"
+          />
+          <nav aria-label="POS sections" className="pointer-events-auto absolute left-1/2 z-40 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-full border border-slate-200/80 bg-white/80 px-2 py-1 shadow-lg shadow-slate-900/10 backdrop-blur-xl dark:border-[#1F2226]/90 dark:bg-[#121314]/80 dark:shadow-black/30 sm:max-w-[calc(100vw-13rem)]">
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto">
             <Button
               variant="ghost"
-              size="icon"
-              width={40}
+              size="small"
+              width="auto"
               height={40}
               onClick={() => navigate("/dashboard")}
               aria-label="Go to dashboard"
               title="Dashboard"
+              className="gap-2 whitespace-nowrap px-3"
             >
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z" />
               </svg>
+              <span>Dashboard</span>
             </Button>
-          </div>
-          <div className="flex items-center gap-2.5">
             <Button
-              variant="outlined"
+              variant="ghost"
               size="small"
+              width="auto"
+              height={40}
               onClick={() => navigate("/pos/billing")}
               aria-label="Go to billing"
               title="Bill orders"
-              className="gap-2 whitespace-nowrap"
+              className="gap-2 whitespace-nowrap px-3"
             >
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M5 3h14v18l-3-2-4 2-4-2-3 2z" />
                 <path d="M8 8h8M8 12h8M8 16h4" />
               </svg>
               <span>Billing</span>
             </Button>
             <Button
-              variant="outlined"
-              size="icon"
-              width={36}
-              height={36}
-              className="relative overflow-visible"
+              variant="ghost"
+              size="small"
+              width="auto"
+              height={40}
+              className={`relative overflow-visible whitespace-nowrap px-3 ${showDraftOrdersDialog ? "text-blue-700 dark:text-[#828FFF]" : ""}`}
               onClick={() => setShowDraftOrdersDialog(true)}
               aria-label={`Open draft orders (${draftOrderRows.length})`}
               title={`Draft orders (${draftOrderRows.length})`}
             >
-              <svg
-                className="h-4 w-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
                 <path d="M14 3v6h6M9 14h6M9 18h6" />
               </svg>
+              <span>Drafts</span>
               {draftOrderRows.length > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-1.5 -top-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-[#121314]"
-                >
+                <span aria-hidden="true" className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold leading-none text-white">
                   {draftOrderRows.length > 99 ? "99+" : draftOrderRows.length}
                 </span>
               )}
             </Button>
             <Button
-              variant="outlined"
+              variant="ghost"
               size="small"
+              width="auto"
+              height={40}
               onClick={() => setShowOrdersDrawer(true)}
-              className="whitespace-nowrap"
+              className={`relative z-10 gap-2 overflow-visible whitespace-nowrap px-3 ${showOrdersDrawer ? "text-blue-700 dark:text-[#828FFF]" : ""}`}
             >
-              Orders ({visibleOrderCount})
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 5h12M8 12h12M8 19h12" />
+                <path d="M3.5 5h.01M3.5 12h.01M3.5 19h.01" />
+              </svg>
+              <span>Orders</span>
+              {visibleOrderCount > 0 && (
+                <span aria-hidden="true" className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold leading-none text-white">
+                  {visibleOrderCount > 99 ? "99+" : visibleOrderCount}
+                </span>
+              )}
             </Button>
+            </div>
+          </nav>
+          <div className="pointer-events-auto">
             <ToggleSwitch
               checked={isDarkMode}
               onChange={toggleTheme}
               size="small"
+              leftIcon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>}
+              rightIcon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" /></svg>}
             />
           </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3.5 overflow-hidden p-3.5 xl:grid-cols-[minmax(0,1fr)_450px] xl:grid-rows-1">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3.5 overflow-hidden px-3.5 pb-3.5 pt-20 xl:grid-cols-[minmax(0,1fr)_450px] xl:grid-rows-1">
           <section className="min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#1F2226] dark:bg-[#121314]">
             <div className="mb-4">
               <TextField
@@ -1725,22 +1894,49 @@ export const POSNewOrder = () => {
               </div>
             </div>
             {editingDraftOrder && (
-              <p className="-mt-2 mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 dark:border-amber-400/20 dark:bg-amber-500/10 dark:text-amber-200">
-                {editingDraftOrder.status === "draft"
-                  ? "Editing draft"
-                  : orderItemsMode === "append"
-                    ? "Adding items to"
-                    : "Editing confirmed order"}{" "}
-                {editingDraftOrder.order_number || `#${editingDraftOrder.id}`}
-                {orderItemsMode === "append" && (
-                  <span className="mt-1 block text-xs font-normal">
-                    Existing items are locked. Only the new items below will go to the kitchen.
-                  </span>
-                )}
-              </p>
+              <div className="-mt-2 mb-3 flex items-start justify-between gap-3 rounded-lg border border-slate-200/70 bg-white/60 px-3 py-2 text-sm font-medium text-slate-800 backdrop-blur-sm dark:border-[#27292D]/70 dark:bg-white/5 dark:text-[#F7F8F8]">
+                <div>
+                  {editingDraftOrder.status === "draft"
+                    ? "Editing draft"
+                    : orderItemsMode === "append"
+                      ? "Adding items to"
+                      : "Editing confirmed order"}{" "}
+                  {editingDraftOrder.order_number || `#${editingDraftOrder.id}`}
+                  {orderItemsMode === "append" && (
+                    <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-[#8A8F98]">
+                      Existing items are locked. Only the new items below will go to the kitchen.
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close order editing"
+                  title="Close order editing"
+                  onClick={closeOrderEditing}
+                  className="-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-[#8A8F98] dark:hover:bg-[#1A1C20] dark:hover:text-[#F7F8F8]"
+                >
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d="m18 6-12 12M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
             )}
 
-            <div className="mb-4 flex items-center gap-2">
+            {orderType === "delivery" ? (
+              <div className="mb-4">
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  width="100%"
+                  height={44}
+                  className="!rounded-xl !bg-transparent dark:!bg-transparent text-sm hover:!bg-blue-50 dark:hover:!bg-[#1A1C20]"
+                  startIcon={<span className="flex h-8 w-8 items-center justify-center rounded-lg"><svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 7h11v10H3zM14 10h4l3 3v4h-7zM7.5 17a1.5 1.5 0 1 0 0 .01M17.5 17a1.5 1.5 0 1 0 0 .01" /></svg></span>}
+                  onClick={openDeliveryDetailsDialog}
+                >
+                  Add Delivery Details
+                </Button>
+              </div>
+            ) : <div className="mb-4 flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <SelectField
                   label="Customer"
@@ -1776,7 +1972,7 @@ export const POSNewOrder = () => {
                   />
                 </svg>
               </Button>
-            </div>
+            </div>}
 
             {orderType === "dine_in" && (
               isAddingToPlacedOrder ? (
@@ -1841,13 +2037,14 @@ export const POSNewOrder = () => {
                     <Button
                       variant="outlined"
                       fullWidth
+                      width="100%"
+                      height={44}
                       disabled={isAddingToPlacedOrder}
-                      className="whitespace-nowrap text-xs"
+                      className="!rounded-xl !bg-transparent text-sm hover:!bg-blue-50 dark:!bg-transparent dark:hover:!bg-[#1A1C20]"
+                      startIcon={<span className="flex h-8 w-8 items-center justify-center"><svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M9 10v10" /></svg></span>}
                       onClick={() => setShowTableSelection(true)}
                     >
-                      {tableIds.length
-                        ? `${bookedTableLabels} · ${remainingSeatsToCover} seats left`
-                        : "Choose multiple tables"}
+                      {tableIds.length ? bookedTableLabels : "Choose multiple tables"}
                     </Button>
                   </div>
                 ) : (
@@ -1868,37 +2065,7 @@ export const POSNewOrder = () => {
             {orderType === "delivery" && (
               <div className="mb-3 rounded-lg border border-slate-200 p-3 dark:border-[#27292D]">
                 <p className="mb-2 text-sm font-semibold">Delivery details</p>
-                {selectedCustomer ? (
-                  <div className="space-y-1 text-xs text-slate-600 dark:text-[#A8ADB7]">
-                    <p>
-                      <span className="font-medium">Contact:</span>{" "}
-                      {selectedCustomer.phone || "Phone number missing"}
-                    </p>
-                    <p>
-                      <span className="font-medium">Address:</span>{" "}
-                      {[
-                        selectedCustomer.address_line1,
-                        selectedCustomer.address_line2,
-                        selectedCustomer.city,
-                        selectedCustomer.district,
-                      ]
-                        .filter(Boolean)
-                        .join(", ") || "Delivery address missing"}
-                    </p>
-                    {(!selectedCustomer.phone ||
-                      !selectedCustomer.address_line1) && (
-                      <p className="pt-1 text-amber-700 dark:text-amber-300">
-                        Update this customer or add a customer with a phone
-                        number and address to place delivery.
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-600 dark:text-[#A8ADB7]">
-                    Select an existing customer or add one with a phone number
-                    and delivery address.
-                  </p>
-                )}
+                {deliveryDetails.name ? <p className="text-xs text-slate-600 dark:text-[#A8ADB7]">{deliveryDetails.name} · {deliveryDetails.phone} · {[deliveryDetails.address_line1, deliveryDetails.city, deliveryDetails.district].filter(Boolean).join(", ")}</p> : <p className="text-xs text-slate-600 dark:text-[#A8ADB7]">Add delivery and billing contact details.</p>}
               </div>
             )}
             <div className="mb-3">
@@ -1977,7 +2144,11 @@ export const POSNewOrder = () => {
               )}
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3 text-base font-semibold dark:border-[#27292D]">
+              <span>Bill total</span>
+              <span className="tabular-nums">{money(currentBillTotal)}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
               <Button
                 variant="secondary"
                 onClick={clearCurrentOrder}
@@ -2024,6 +2195,48 @@ export const POSNewOrder = () => {
           </aside>
         </div>
       </div>
+
+      <Dialog
+        isOpen={showDeliveryDetailsDialog}
+        onClose={cancelDeliveryDetailsDialog}
+        title="Delivery Details"
+        size="medium"
+        primaryButtonText="Save"
+        secondaryButtonText="Cancel"
+        onPrimaryButtonClick={() => setShowDeliveryDetailsDialog(false)}
+        onSecondaryButtonClick={cancelDeliveryDetailsDialog}
+      >
+        <div className="space-y-5">
+          <div className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <SelectField label="Customer" value={customerId} options={customerOptions} onChange={handleDeliveryCustomerChange} searchable fullWidth />
+            </div>
+            <Button variant="primary" size="icon" width={42} height={42} aria-label="Add customer" title="Add customer" className="mb-1 shrink-0 !bg-[#5E6AD2] !border-[#5E6AD2] hover:!bg-[#7170FF] hover:!border-[#7170FF]" onClick={openCustomerDialog}>
+              <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M12 5v14M5 12h14" />
+              </svg>
+            </Button>
+          </div>
+          <CheckboxField label="Default Customer Details" checked={useCustomerDetails} disabled={customerId === "walk_in"} onChange={handleUseCustomerDetailsChange} />
+          <section className="space-y-3">
+            <h3 className="font-semibold">Delivery Details</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField label="Name" value={deliveryDetails.name} onChange={(event) => setDeliveryDetails((current) => ({ ...current, name: event.target.value }))} fullWidth />
+              <PhoneField label="Phone Number" value={deliveryDetails.phone} defaultCode="+94" onChange={(value) => setDeliveryDetails((current) => ({ ...current, phone: value }))} fullWidth />
+              {[["address_line1", "Address Line 1"], ["address_line2", "Address Line 2"], ["city", "City"], ["postal_code", "Postal Code"]].map(([key, label]) => <TextField key={key} label={label} value={deliveryDetails[key]} onChange={(event) => setDeliveryDetails((current) => ({ ...current, [key]: event.target.value }))} fullWidth />)}
+              <SelectField label="District" value={deliveryDetails.district} options={[{ value: "", label: "Select a district" }, ...customerDistricts]} onChange={(event) => setDeliveryDetails((current) => ({ ...current, district: event.target.value }))} fullWidth />
+            </div>
+          </section>
+          <CheckboxField label="Billing details same as delivery details" checked={billingSameAsDelivery} onChange={(event) => setBillingSameAsDelivery(event.target.checked)} />
+          {!billingSameAsDelivery && <section className="space-y-3">
+            <h3 className="font-semibold">Billing Details</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[["name", "Name"], ["phone", "Phone Number"], ["address_line1", "Address Line 1"], ["address_line2", "Address Line 2"], ["city", "City"], ["postal_code", "Postal Code"]].map(([key, label]) => key === "phone" ? <PhoneField key={key} label={label} value={billingDetails[key]} defaultCode="+94" onChange={(value) => setBillingDetails((current) => ({ ...current, [key]: value }))} fullWidth /> : <TextField key={key} label={label} value={billingDetails[key]} onChange={(event) => setBillingDetails((current) => ({ ...current, [key]: event.target.value }))} fullWidth />)}
+              <SelectField label="District" value={billingDetails.district} options={[{ value: "", label: "Select a district" }, ...customerDistricts]} onChange={(event) => setBillingDetails((current) => ({ ...current, district: event.target.value }))} fullWidth />
+            </div>
+          </section>}
+        </div>
+      </Dialog>
 
       <Dialog
         isOpen={showDraftOrdersDialog}
@@ -2242,7 +2455,9 @@ export const POSNewOrder = () => {
                             setOpenOrderActionMenu({
                               id: row.id,
                               top: rect.bottom + 4,
+                              anchorTop: rect.top,
                               right: window.innerWidth - rect.right,
+                              placement: "below",
                             });
                           } else {
                             setOpenOrderActionMenu((current) =>
@@ -2270,6 +2485,7 @@ export const POSNewOrder = () => {
                       </details>
                       {openOrderActionMenu?.id === row.id && createPortal(
                         <div
+                          ref={orderActionMenuRef}
                           data-order-action-menu
                           className="fixed z-[100] flex min-w-44 flex-col rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-[#35383D] dark:bg-[#1A1B1E]"
                           style={{
@@ -2605,6 +2821,30 @@ export const POSNewOrder = () => {
                       </div>
                     ))}
                 </dl>
+                {viewOrder.order_type === "delivery" && (
+                  <div className="mt-4 border-t border-slate-200 pt-4 dark:border-[#27292D]">
+                    <h4 className="mb-3 font-semibold">Delivery details</h4>
+                    <dl className="space-y-2 text-sm">
+                      {[
+                        ["Name", viewOrder.delivery_name || ""],
+                        ["Address Line 1", viewOrder.delivery_address_line1 || ""],
+                        ["Address Line 2", viewOrder.delivery_address_line2 || ""],
+                        ["City", viewOrder.delivery_city || ""],
+                        ["District", viewOrder.delivery_district || ""],
+                        ["Postal Code", viewOrder.delivery_postal_code || ""],
+                        ["Country Code", splitPhoneWithCountryCode(viewOrder.delivery_phone).countryCode],
+                        ["Phone Number", splitPhoneWithCountryCode(viewOrder.delivery_phone).number],
+                      ]
+                        .filter(([, value]) => value !== null && value !== undefined && value !== "")
+                        .map(([label, value]) => (
+                          <div key={label} className="grid grid-cols-[7rem_1fr] gap-2">
+                            <dt className="text-slate-500 dark:text-[#8A8F98]">{label}</dt>
+                            <dd className="break-words">{value}</dd>
+                          </div>
+                        ))}
+                    </dl>
+                  </div>
+                )}
               </div>
               <div className="rounded-xl border border-slate-200 p-4 dark:border-[#27292D]">
                 <h4 className="mb-3 font-semibold">
@@ -2621,7 +2861,7 @@ export const POSNewOrder = () => {
                     ["Subtotal", viewOrder.subtotal ?? viewOrder.sub_total],
                     ["Discounts", viewOrder.discount_total],
                     ["Tax", viewOrder.tax_total],
-                    ["Service charge", viewOrder.service_charge_total],
+                    [viewOrder.order_type === "delivery" ? "Delivery charges" : "Service charge", viewOrder.service_charge_total],
                     ["Paid", viewOrder.paid_total],
                     ["Balance due", viewOrder.balance_due],
                   ].map(([label, value]) => (
@@ -2723,26 +2963,31 @@ export const POSNewOrder = () => {
                 <strong>Order note:</strong> {postPlacementOrder.customer_note}
               </div>
             )}
-            {(postPlacementOrder.customer?.phone ||
-              postPlacementOrder.customer?.address_line1) && (
+            {(postPlacementOrder.delivery_phone || postPlacementOrder.customer?.phone ||
+              postPlacementOrder.delivery_address_line1 || postPlacementOrder.customer?.address_line1) && (
               <div className="grid gap-2 rounded-lg border border-slate-200 p-3 text-sm sm:grid-cols-2 dark:border-[#27292D]">
-                {postPlacementOrder.customer?.phone && (
-                  <div>
-                    <span className="text-slate-500">Phone</span>
-                    <p className="font-medium">
-                      {postPlacementOrder.customer.phone}
-                    </p>
-                  </div>
-                )}
-                {postPlacementOrder.customer?.address_line1 && (
+                {(postPlacementOrder.delivery_phone || postPlacementOrder.customer?.phone) && (() => {
+                  const phone = splitPhoneWithCountryCode(postPlacementOrder.delivery_phone || postPlacementOrder.customer?.phone);
+                  return <>
+                    <div>
+                      <span className="text-slate-500">Country code</span>
+                      <p className="font-medium">{phone.countryCode}</p>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Phone number</span>
+                      <p className="font-medium">{phone.number}</p>
+                    </div>
+                  </>;
+                })()}
+                {(postPlacementOrder.delivery_address_line1 || postPlacementOrder.customer?.address_line1) && (
                   <div>
                     <span className="text-slate-500">Delivery address</span>
                     <p className="font-medium">
                       {[
-                        postPlacementOrder.customer.address_line1,
-                        postPlacementOrder.customer.address_line2,
-                        postPlacementOrder.customer.city,
-                        postPlacementOrder.customer.district,
+                        postPlacementOrder.delivery_address_line1 || postPlacementOrder.customer?.address_line1,
+                        postPlacementOrder.delivery_address_line2 || postPlacementOrder.customer?.address_line2,
+                        postPlacementOrder.delivery_city || postPlacementOrder.customer?.city,
+                        postPlacementOrder.delivery_district || postPlacementOrder.customer?.district,
                       ]
                         .filter(Boolean)
                         .join(", ")}
@@ -2823,7 +3068,7 @@ export const POSNewOrder = () => {
                   )}
                   {Number(postPlacementOrder.service_charge_total || 0) > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Service charge</span>
+                      <span className="text-slate-500">{postPlacementOrder.order_type === "delivery" ? "Delivery charges" : "Service charge"}</span>
                       <span>
                         {money(postPlacementOrder.service_charge_total)}
                       </span>

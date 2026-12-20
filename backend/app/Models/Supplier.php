@@ -28,6 +28,11 @@ class Supplier extends Model
         'status',
     ];
 
+    public function goodsReceivedNotes()
+    {
+        return $this->hasMany(GoodsReceivedNote::class);
+    }
+
     public static function generateSupplierCode(): string
     {
         $nextNumber = (int) static::withTrashed()->max('id') + 1;

@@ -25,6 +25,8 @@ import { Branches } from "./pages/Branches";
 import { Tables } from "./pages/Tables";
 import { KitchenDisplay } from "./pages/KitchenDisplay";
 import { Suppliers } from "./pages/Suppliers";
+import { Inventory } from "./pages/Menu/Inventory";
+import { GoodsReceivedNotes } from "./pages/Menu/GoodsReceivedNotes";
 import { ReportsHome } from "./pages/Reports/ReportsHome";
 import { SalesReport } from "./pages/Reports/SalesReport";
 import { PaymentsReport } from "./pages/Reports/PaymentsReport";
@@ -116,6 +118,8 @@ function App() {
             <Route path="/branches" element={<Branches />} />
             <Route path="/menu/recipes" element={<Recipes />} />
             <Route path="/raw-materials/materials" element={<RawMaterials />} />
+            <Route path="/raw-materials/inventory" element={<Inventory />} />
+            <Route path="/raw-materials/grn" element={<GoodsReceivedNotes />} />
             <Route path="/raw-materials/units" element={<Units />} />
             <Route path="*" element={<NotFound />} />
           </Route>

@@ -11,6 +11,7 @@ class RestaurantTable extends Model
     use SoftDeletes,hasFactory; 
 
     protected $fillable = [
+        'branch_id',
         'table_number',
         'capacity',
         'table_type',
@@ -21,6 +22,11 @@ class RestaurantTable extends Model
     public function orders()
     {
         return $this->hasMany(Order::class, 'table_id');
+    }
+
+    public function branch()
+    {
+        return $this->belongsTo(Branch::class);
     }
 
     public function assignedOrders()

@@ -1,12 +1,17 @@
 import React, { useState, useEffect } from "react";
-import { TextField, NumberField, TextAreaField, Button } from "../components/DataFields";
+import { TextField, SelectField, TextAreaField, Button } from "../components/DataFields";
 import { Table } from "../components/Tables";
 import { ActionMenu } from "../components/ActionMenu";
 import { Dialog } from "../components/Popups";
 import api from "../axiosClient";
+import { PermissionCheckboxDialog } from "../components/PermissionCheckboxDialog";
+import { getStoredUser } from "../utils/authStorage";
+import { hasPermission } from "../utils/permissions";
 
 
 export const Roles = () => {
+    const currentUser = getStoredUser();
+    const isAdmin = Number(currentUser?.role?.access_level) >= 100 || currentUser?.role?.name?.toLowerCase() === "admin";
 
     const [roles, setRoles] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -20,7 +25,8 @@ export const Roles = () => {
         id: null,
         name: "",
         description: "",
-        access_level: "10",
+        access_level: "40",
+        permission_mode: "level",
     });
 
 
@@ -29,6 +35,10 @@ export const Roles = () => {
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [roleToDelete, setRoleToDelete] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [permissionCatalog, setPermissionCatalog] = useState({});
+    const [permissionRole, setPermissionRole] = useState(null);
+    const [permissionKeys, setPermissionKeys] = useState([]);
+    const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
 
     const fetchRoles = async () => {
@@ -48,13 +58,14 @@ export const Roles = () => {
 
     useEffect(() => {
         fetchRoles();
+        api.get("/permissions").then(({ data }) => setPermissionCatalog(data?.data || {})).catch(() => {});
     }, []);
 
 
     const columns = [
         { key: "name", label: "Role Name", sortable: true },
         { key: "description", label: "Description" },
-        { key: "access_level", label: "Access Level", sortable: true },
+        { key: "access_label", label: "Access Level", sortable: true },
     ];
 
     const handleOpenEdit = (role) => {
@@ -64,6 +75,7 @@ export const Roles = () => {
             name: role.name || "",
             description: role.description || "",
             access_level: role.access_level || "10",
+            permission_mode: role.permission_mode || "level",
         });
         setFieldErrors({});
         setShowModal(true);
@@ -71,7 +83,7 @@ export const Roles = () => {
 
     const handleOpenAdd = () => {
         setIsEditMode(false);
-        setFormData({ id: null, name: "", description: "", access_level: "10" });
+        setFormData({ id: null, name: "", description: "", access_level: "40", permission_mode: "level" });
         setFieldErrors({});
         setShowModal(true);
     };
@@ -80,7 +92,7 @@ export const Roles = () => {
     const handleCloseModal = () => {
         setShowModal(false);
         setIsEditMode(false);
-        setFormData({ id: null, name: "", description: "", access_level: "10" });
+        setFormData({ id: null, name: "", description: "", access_level: "40", permission_mode: "level" });
         setFieldErrors({});
     };
 
@@ -103,6 +115,7 @@ export const Roles = () => {
                 name: formData.name.trim(),
                 description: formData.description.trim(),
                 access_level: Number(formData.access_level),
+                permission_mode: formData.permission_mode,
             };
 
             if (isEditMode) {
@@ -147,6 +160,25 @@ export const Roles = () => {
         }
     };
 
+    const openPermissionEditor = (role) => {
+        setPermissionRole(role);
+        setPermissionKeys(role.effective_permissions || role.permissions || []);
+    };
+
+    const saveRolePermissions = async () => {
+        if (!permissionRole) return;
+        setIsSavingPermissions(true);
+        try {
+            await api.put(`/roles/${permissionRole.id}/permissions`, { permissions: permissionKeys });
+            setPermissionRole(null);
+            await fetchRoles();
+        } catch (error) {
+            console.error("Saving role permissions failed:", error);
+        } finally {
+            setIsSavingPermissions(false);
+        }
+    };
+
     return (
         <div className="space-y-4">
             {/* 1. Page Header */}
@@ -160,7 +192,7 @@ export const Roles = () => {
                     </p>
                 </div>
 
-                <Button variant="primary" onClick={handleOpenAdd}>
+                <Button variant="primary" onClick={handleOpenAdd} disabled={!hasPermission(currentUser, "roles.create")}>
                     Add Role
                 </Button>
             </div>
@@ -168,7 +200,6 @@ export const Roles = () => {
             {/* 2. Table Component */}
             <Table
                 columns={columns}
-                data={roles}
                 loading={isLoading}
                 selectable={false}
                 expandable={false}
@@ -177,6 +208,10 @@ export const Roles = () => {
                 pagination={true}
                 actionsAlign="right"
                 showActionsHeader={false}
+                data={roles.map((role) => ({
+                    ...role,
+                    access_label: role.permission_mode === "custom" ? "Custom" : role.access_level,
+                }))}
                 actions={(row) => [
                     {
                         label: "Role actions",
@@ -184,10 +219,16 @@ export const Roles = () => {
                             <ActionMenu
                                 label={`Actions for ${row.name}`}
                                 items={[
-                                    { label: "Edit role", onClick: () => handleOpenEdit(row) },
+                                    { label: "Edit role", disabled: !hasPermission(currentUser, "roles.update"), onClick: () => handleOpenEdit(row) },
+                                    {
+                                        label: "Customize permission",
+                                        disabled: !isAdmin || Number(row.access_level) >= 100 || row.name?.toLowerCase() === "admin",
+                                        onClick: () => openPermissionEditor(row),
+                                    },
                                     {
                                         label: "Delete role",
                                         variant: "danger",
+                                        disabled: !hasPermission(currentUser, "roles.delete"),
                                         onClick: () => handleOpenDelete(row),
                                     },
                                 ]}
@@ -222,16 +263,27 @@ export const Roles = () => {
                         helperText={fieldErrors.name}
                     />
 
-                    <NumberField
-                        label="Access Level (1 - 100)"
+                    <SelectField
+                        label="Access Level"
                         required
                         fullWidth
-                        min={1}
-                        max={100}
-                        value={formData.access_level}
-                        onChange={(event) => setFormData({ ...formData, access_level: event.target.value })}
-                        error={!!fieldErrors.access_level}
-                        helperText={fieldErrors.access_level}
+                        options={[
+                            { value: "40", label: "Waiter (40)" },
+                            { value: "50", label: "Kitchen (50)" },
+                            { value: "60", label: "Cashier (60)" },
+                            { value: "80", label: "Manager (80)" },
+                            { value: "100", label: "Admin (100)" },
+                            { value: "custom", label: "Custom" },
+                        ]}
+                        value={formData.permission_mode === "custom" ? "custom" : String(formData.access_level)}
+                        onChange={(event) => {
+                            const value = event.target.value;
+                            setFormData({
+                            ...formData,
+                            permission_mode: value === "custom" ? "custom" : "level",
+                            ...(value === "custom" ? {} : { access_level: value }),
+                            });
+                        }}
                     />
 
                     <TextAreaField
@@ -243,6 +295,17 @@ export const Roles = () => {
                     />
                 </div>
             </Dialog>
+
+            <PermissionCheckboxDialog
+                isOpen={Boolean(permissionRole)}
+                title={`Customize permissions${permissionRole ? `: ${permissionRole.name}` : ""}`}
+                catalog={permissionCatalog}
+                selected={permissionKeys}
+                onChange={setPermissionKeys}
+                onSave={saveRolePermissions}
+                onClose={() => setPermissionRole(null)}
+                saving={isSavingPermissions}
+            />
 
             {/* 4. Delete Confirmation Dialog */}
             <Dialog

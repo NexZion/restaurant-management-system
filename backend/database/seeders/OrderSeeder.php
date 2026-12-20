@@ -17,7 +17,10 @@ class OrderSeeder extends Seeder
         $cashier = User::where('username', 'cashier')->first() ?? User::query()->first();
         $waiter = User::where('username', 'waiter')->first() ?? $cashier;
         if (!$branch || !$cashier) return;
-        $tables = RestaurantTable::query()->orderBy('table_number')->get();
+        $tables = RestaurantTable::query()
+            ->where('branch_id', $branch->id)
+            ->orderBy('table_number')
+            ->get();
         $customers = Customer::query()->orderBy('id')->get();
         $examples = [
             ['ORD-SEED-0001', 'dine_in', 'draft', 2, 0, 0],

@@ -25,6 +25,8 @@ class User extends Authenticatable implements JWTSubject
         'pin',
 
         'role_id',
+        'permission_mode',
+        'permissions',
         'branch_id',
 
         'image',
@@ -42,6 +44,17 @@ class User extends Authenticatable implements JWTSubject
         'remember_token',
         'pin'
     ];
+
+    protected function casts(): array
+    {
+        return ['permissions' => 'array'];
+    }
+
+    /** @return list<string> */
+    public function effectivePermissions(): array
+    {
+        return \App\Support\PermissionCatalog::forUser($this);
+    }
 
     /**
      * User belongs to a Role

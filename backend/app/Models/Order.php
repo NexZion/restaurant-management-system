@@ -25,6 +25,8 @@ class Order extends Model
         'table_id',
         'seat_count',
         'customer_id',
+        'delivery_name', 'delivery_address_line1', 'delivery_address_line2', 'delivery_city', 'delivery_district', 'delivery_postal_code', 'delivery_phone',
+        'billing_name', 'billing_address_line1', 'billing_address_line2', 'billing_city', 'billing_district', 'billing_postal_code', 'billing_phone',
         'created_by',
         'assigned_by',
         'order_type',

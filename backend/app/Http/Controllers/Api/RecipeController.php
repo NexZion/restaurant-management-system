@@ -9,17 +9,22 @@ use App\Models\Unit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class RecipeController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(['success' => true, 'data' => Recipe::with(['menuItem', 'recipeMaterials.rawMaterial', 'recipeMaterials.unit'])->latest()->get()]);
+        return response()->json(['success' => true, 'data' => Recipe::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->whereHas('menuItem.branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->with(['menuItem', 'recipeMaterials.rawMaterial', 'recipeMaterials.unit'])->latest()->get()]);
     }
 
     public function store(Request $request)
     {
         $data = $this->validatedData($request);
+        $branchId = BranchContext::id($request);
+        abort_unless(!$branchId || \App\Models\MenuItem::whereKey($data['menu_item_id'])->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))->exists(), 404);
         $materials = $data['materials'];
         unset($data['materials']);
         $this->ensureCompatibleUnitsAndBranches($data['menu_item_id'], $materials);
@@ -31,13 +36,15 @@ class RecipeController extends Controller
         return response()->json(['success' => true, 'data' => $recipe->load(['menuItem', 'recipeMaterials.rawMaterial', 'recipeMaterials.unit'])], 201);
     }
 
-    public function show(Recipe $recipe)
+    public function show(Request $request, Recipe $recipe)
     {
+        abort_unless(!BranchContext::id($request) || $recipe->menuItem()->whereHas('branches', fn ($branches) => $branches->where('branches.id', BranchContext::id($request)))->exists(), 404);
         return response()->json(['success' => true, 'data' => $recipe->load(['menuItem', 'recipeMaterials.rawMaterial', 'recipeMaterials.unit'])]);
     }
 
     public function update(Request $request, Recipe $recipe)
     {
+        $this->ensureContextAccess($request, $recipe);
         $data = $this->validatedData($request, $recipe);
         $materials = $data['materials'];
         unset($data['materials']);
@@ -50,10 +57,17 @@ class RecipeController extends Controller
         return response()->json(['success' => true, 'data' => $recipe->load(['menuItem', 'recipeMaterials.rawMaterial', 'recipeMaterials.unit'])]);
     }
 
-    public function destroy(Recipe $recipe)
+    public function destroy(Request $request, Recipe $recipe)
     {
+        $this->ensureContextAccess($request, $recipe);
         $recipe->delete();
         return response()->json(['success' => true]);
+    }
+
+    private function ensureContextAccess(Request $request, Recipe $recipe): void
+    {
+        $branchId = BranchContext::id($request);
+        abort_unless(!$branchId || $recipe->menuItem()->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))->exists(), 404);
     }
 
     private function validatedData(Request $request, ?Recipe $recipe = null): array

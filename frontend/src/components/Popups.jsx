@@ -277,7 +277,7 @@ export const Dialog = ({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5 pointer-events-none" style={{ zIndex }}>
         <div
           className={`
-            ${sizeClasses[size]} w-full rounded-xl border border-slate-200 bg-white shadow-xl shadow-slate-950/20 dark:border-[#1F2226] dark:bg-[#121314] dark:shadow-black/50
+            ${sizeClasses[size]} w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl shadow-slate-950/20 dark:border-[#1F2226] dark:bg-[#121314] dark:shadow-black/50
             flex flex-col max-h-[90vh] pointer-events-auto
             transition-all duration-300 ease-out
             ${visible ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}
@@ -307,10 +307,11 @@ export const Dialog = ({
           {/* Content - Scrollable */}
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-4.5 text-slate-900 dark:text-[#F7F8F8]">
             {children}
+          </div>
 
-            {/* Footer */}
-            {showFooter && (
-              <div className="-mx-6 -mb-5 mt-5 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50/70 px-5 py-3.5 dark:border-[#252a35] dark:bg-[#121314]">
+          {/* Footer */}
+          {showFooter && (
+              <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50/70 px-5 py-3.5 dark:border-[#252a35] dark:bg-[#121314]">
                 {showSecondaryButton && (
                   <button
                     onClick={handleSecondaryButtonClick}
@@ -339,8 +340,7 @@ export const Dialog = ({
                   </button>)
                 }
               </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
     </>

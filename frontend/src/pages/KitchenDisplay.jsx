@@ -5,8 +5,9 @@ import api from "../axiosClient";
 import lightModeLogo from "../assets/logo-light.png";
 import darkModeLogo from "../assets/logo-dark.png";
 import { useTheme } from "../context/ThemeContext";
+import { isAllBranchContext } from "../utils/permissions";
 
-const kitchenStatuses = ["confirmed", "preparing", "ready"];
+const kitchenStatuses = ["confirmed", "preparing"];
 const money = (value) => new Intl.NumberFormat("en-LK", { style: "currency", currency: "LKR", minimumFractionDigits: 2 }).format(Number(value || 0));
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;" })[character]);
 const getItems = (order) => Array.isArray(order?.items) ? order.items : [];
@@ -27,6 +28,7 @@ const statusStyles = {
 export const KitchenDisplay = () => {
   const navigate = useNavigate();
   const { isDarkMode } = useTheme();
+  const allBranches = isAllBranchContext();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -97,6 +99,7 @@ export const KitchenDisplay = () => {
   };
 
   const advanceOrder = async (order, status) => {
+    if (allBranches) return;
     setSavingOrderId(order.id);
     setError("");
     try {
@@ -127,15 +130,15 @@ export const KitchenDisplay = () => {
   };
 
   return (
-    <main className="h-screen overflow-y-auto bg-slate-50 p-4 text-slate-900 dark:bg-[#090A0B] dark:text-[#F7F8F8] sm:p-6">
-      <div className="mx-auto max-w-[1800px] space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-[#1F2226]">
+    <main className="h-dvh overflow-hidden bg-slate-50 p-4 text-slate-900 dark:bg-[#090A0B] dark:text-[#F7F8F8] sm:p-6">
+      <div className="mx-auto flex h-full max-w-[1800px] flex-col gap-4">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-[#1F2226]">
         <div className="flex min-w-0 items-center gap-4">
           <img src={isDarkMode ? darkModeLogo : lightModeLogo} alt="Restaurant" className="h-10 w-auto max-w-40 object-contain" />
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-indigo-600 dark:text-[#B7BEFF]">Kitchen operations</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight">Kitchen Display</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-[#8A8F98]">Confirmed, preparing, and ready orders · refreshes every 5 seconds</p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-[#8A8F98]">Confirmed and preparing orders · refreshes every 5 seconds</p>
         </div>
         </div>
         <div className="flex items-center gap-3">
@@ -145,26 +148,27 @@ export const KitchenDisplay = () => {
         </div>
       </header>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid shrink-0 grid-cols-3 gap-3">
         {kitchenStatuses.map((status) => <div key={status} className={`flex items-center justify-between rounded-xl border px-4 py-3 ${statusStyles[status]}`}><span className="font-semibold capitalize">{status}</span><strong className="text-2xl tabular-nums">{counts[status] || 0}</strong></div>)}
       </div>
 
-      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">{error}</div>}
-      {loading ? <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-[#27292D] dark:bg-[#121314]">Loading kitchen orders…</div> : orders.length ? (
-        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+      {error && <div role="alert" className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">{error}</div>}
+      {loading ? <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-[#27292D] dark:bg-[#121314]">Loading kitchen orders…</div> : orders.length ? (
+        <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto overflow-y-hidden pb-2">
           {orders.map((order) => {
             const status = String(order.status || "").toLowerCase();
-            const nextStatus = status === "confirmed" ? "preparing" : status === "preparing" ? "ready" : null;
+            const isDelivery = order.order_type === "delivery";
+            const nextStatus = status === "confirmed" ? "preparing" : status === "preparing" ? (isDelivery ? "out_for_delivery" : "ready") : null;
             const kotBatches = getKotBatches(order);
-            return <article key={order.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-[#27292D] dark:bg-[#121314]">
+            return <article key={order.id} className="flex h-full w-[min(360px,85vw)] shrink-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-[#27292D] dark:bg-[#121314]">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 ${statusStyles[status]}`}>
                 <div><p className="text-xs font-semibold uppercase tracking-wider opacity-75">Order</p><h2 className="text-xl font-extrabold">{order.order_number || `#${order.id}`}</h2></div>
                 <div className="rounded-lg border border-current/20 bg-white/70 px-3 py-1.5 text-center dark:bg-black/10"><p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Status</p><p className="text-base font-extrabold uppercase tracking-wide">{status.replace(/_/g, " ")}</p></div>
               </div>
-              <div className="p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8A8F98]"><span className="truncate font-medium text-slate-700 dark:text-[#D0D6E0]">{getCustomerName(order)}</span><span className="inline-flex shrink-0 items-center gap-1"><FiClock />{formatDate(order.ordered_at || order.created_at)}</span></div>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+                <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8A8F98]"><span className="truncate font-medium text-slate-700 dark:text-[#D0D6E0]">{getCustomerName(order)}</span><span className="inline-flex shrink-0 items-center gap-1"><FiClock />{formatDate(order.ordered_at || order.created_at)}</span></div>
                 {kotBatches.some((batch) => batch > 1) && <div className="mb-3 flex items-center gap-2 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-sm font-bold text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200"><FiAlertCircle />Additional items added. Review the new KOT batch.</div>}
-                <div className="space-y-3">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
                   {kotBatches.map((batch) => <section key={`${order.id}-kot-${batch}`} className="overflow-hidden rounded-lg border border-slate-200 dark:border-[#27292D]">
                     <div className={`flex items-center justify-between gap-2 px-3.5 py-2.5 ${batch > 1 ? "bg-orange-50 dark:bg-orange-500/10" : "bg-slate-50 dark:bg-[#161719]"}`}><h3 className={`font-extrabold ${batch > 1 ? "text-orange-900 dark:text-orange-200" : "text-slate-800 dark:text-[#F7F8F8]"}`}>KOT #{batch}{batch > 1 ? " · Additional items" : ""}</h3>{batch > 1 && <span className="rounded-full bg-orange-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-orange-950 dark:bg-orange-500/20 dark:text-orange-100">New</span>}</div>
                     <div className="divide-y divide-slate-100 dark:divide-[#27292D]">
@@ -173,17 +177,17 @@ export const KitchenDisplay = () => {
                   </section>)}
                   {!getItems(order).length && <p className="rounded-lg border border-slate-200 px-4 py-5 text-sm text-slate-500 dark:border-[#27292D]">No order items found.</p>}
                 </div>
-                {order.customer_note && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200"><strong>Order note:</strong> {order.customer_note}</div>}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8A8F98]"><span className="capitalize">{String(order.order_type || "").replace(/_/g, " ")}{order.table?.table_number ? ` · Table ${order.table.table_number}` : ""}{order.seat_count ? ` · ${order.seat_count} seats` : ""}</span><span>{money(order.grand_total)}</span></div>
-                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {order.customer_note && <div className="mt-3 shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200"><strong>Order note:</strong> {order.customer_note}</div>}
+                <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8A8F98]"><span className="capitalize">{String(order.order_type || "").replace(/_/g, " ")}{order.table?.table_number ? ` · Table ${order.table.table_number}` : ""}{order.seat_count ? ` · ${order.seat_count} seats` : ""}</span><span>{money(order.grand_total)}</span></div>
+                <div className="mt-4 grid shrink-0 grid-cols-1 gap-2">
                   {kotBatches.map((batch) => <button key={`print-${order.id}-${batch}`} type="button" onClick={() => printKot(order, batch)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-800 transition hover:bg-slate-50 dark:border-[#3A3D42] dark:bg-[#161719] dark:text-[#F7F8F8] dark:hover:bg-[#1A1C20]"><FiPrinter />Print KOT #{batch}</button>)}
-                  {nextStatus && <button type="button" disabled={savingOrderId === order.id} onClick={() => advanceOrder(order, nextStatus)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:opacity-60 dark:bg-[#5E6AD2] dark:hover:bg-[#7178FF]"><FiCheck />{savingOrderId === order.id ? "Updating…" : status === "confirmed" ? "Mark as preparing" : "Mark as ready"}</button>}
+                  {nextStatus && <button type="button" disabled={allBranches || savingOrderId === order.id} title={allBranches ? "Select a branch to update kitchen orders" : undefined} onClick={() => advanceOrder(order, nextStatus)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#5E6AD2] dark:hover:bg-[#7178FF]"><FiCheck />{savingOrderId === order.id ? "Updating…" : status === "confirmed" ? "Mark as preparing" : isDelivery ? "Out for delivery" : "Mark as ready"}</button>}
                 </div>
               </div>
             </article>;
           })}
         </div>
-      ) : <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-center dark:border-[#3A3D42] dark:bg-[#121314]"><span className="text-4xl">✓</span><h2 className="mt-3 text-lg font-bold">Kitchen queue is clear</h2><p className="mt-1 text-sm text-slate-500 dark:text-[#8A8F98]">New confirmed orders will appear here automatically.</p></div>}
+      ) : <div className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-center dark:border-[#3A3D42] dark:bg-[#121314]"><span className="text-4xl">✓</span><h2 className="mt-3 text-lg font-bold">Kitchen queue is clear</h2><p className="mt-1 text-sm text-slate-500 dark:text-[#8A8F98]">New confirmed orders will appear here automatically.</p></div>}
       </div>
     </main>
   );

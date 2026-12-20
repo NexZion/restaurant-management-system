@@ -8,12 +8,15 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class VariantController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(['success' => true, 'data' => Variant::with('options')->orderBy('name')->get()]);
+        return response()->json(['success' => true, 'data' => Variant::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->whereHas('options.menuItems.branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->with('options')->orderBy('name')->get()]);
     }
 
     public function store(Request $request)

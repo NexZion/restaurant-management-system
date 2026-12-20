@@ -7,6 +7,8 @@ use App\Models\Role;
 use Illuminate\Http\Request;
 use App\Http\Requests\StoreRoleRequest;
 use App\Http\Requests\UpdateRoleRequest;
+use App\Support\PermissionCatalog;
+use Illuminate\Validation\Rule;
 
 
 class RoleController extends Controller
@@ -22,18 +24,10 @@ public function index(Request $request)
     // Get logged-in user
     $user = $request->user();
 
-    // Check access level
-    if ($user->role->access_level != 100) {
-
-        return response()->json([
-            'success' => false,
-            'message' => 'Only Admin can access this.'
-        ], 403);
-
-    }
-
-    // User is Admin
-    $roles = Role::all();
+    $roles = Role::all()->map(function (Role $role): Role {
+        $role->setAttribute('effective_permissions', PermissionCatalog::forRole($role));
+        return $role;
+    });
 
     return response()->json([
         'success' => true,
@@ -56,19 +50,40 @@ public function index(Request $request)
             ], 401);
         }
 
-        if ($user->role->access_level != 100) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins can create roles'
-            ], 403);
+        $data = $request->validated();
+        if (!PermissionCatalog::isAdmin($user) && ((int) $data['access_level'] >= 100 || strtolower($data['name']) === 'admin')) {
+            return response()->json(['success' => false, 'message' => 'Only admins can create an Admin role.'], 403);
         }
 
-        $role = Role::create($request->validated());
+        $role = Role::create($data);
+        $role->setAttribute('effective_permissions', PermissionCatalog::forRole($role));
         return response()->json([
             'success' => true,
             'message' => 'Role created successfully',
             'data' => $role
         ], 201);
+    }
+
+    public function customizePermissions(Request $request, string $role): mixed
+    {
+        if (!PermissionCatalog::isAdmin($request->user())) {
+            return response()->json(['success' => false, 'message' => 'Only admins can customize role permissions.'], 403);
+        }
+
+        $validated = $request->validate([
+            'permissions' => ['required', 'array'],
+            'permissions.*' => ['string', 'distinct', Rule::in(PermissionCatalog::keys())],
+        ]);
+        $selectedRole = Role::findOrFail($role);
+        if (PermissionCatalog::isAdminRole($selectedRole)) {
+            return response()->json(['success' => false, 'message' => 'Admin roles always retain every permission.'], 422);
+        }
+        $selectedRole->permission_mode = 'custom';
+        $selectedRole->permissions = array_values(array_unique($validated['permissions']));
+        $selectedRole->save();
+        $selectedRole->setAttribute('effective_permissions', PermissionCatalog::forRole($selectedRole));
+
+        return response()->json(['success' => true, 'message' => 'Role permissions updated.', 'data' => $selectedRole]);
     }
 
 
@@ -86,13 +101,6 @@ public function index(Request $request)
             ], 401);
         }
 
-        if ($user->role->access_level != 100) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins can view roles'
-            ], 403);
-        }
-
         $role = Role::find($id);
 
         if (!$role) {
@@ -101,6 +109,8 @@ public function index(Request $request)
                 'message' => 'Role not found'
             ], 404);
         }
+
+        $role->setAttribute('effective_permissions', PermissionCatalog::forRole($role));
 
         return response()->json([
             'success' => true,
@@ -122,13 +132,6 @@ public function index(Request $request)
             ], 401);
         }
 
-        if ($user->role->access_level != 100) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins can update roles'
-            ], 403);
-        }
-
         $role = Role::find($id);
 
         if (!$role) {
@@ -138,7 +141,15 @@ public function index(Request $request)
             ], 404);
         }
 
-        $role->update($request->validated());
+        $data = $request->validated();
+        if (!PermissionCatalog::isAdmin($user) && PermissionCatalog::isAdminRole($role)) {
+            return response()->json(['success' => false, 'message' => 'Only admins can change the Admin role.'], 403);
+        }
+        if (!PermissionCatalog::isAdmin($user) && ((int) $data['access_level'] >= 100 || strtolower($data['name']) === 'admin')) {
+            return response()->json(['success' => false, 'message' => 'Only admins can promote a role to Admin.'], 403);
+        }
+        $role->update($data);
+        $role->setAttribute('effective_permissions', PermissionCatalog::forRole($role));
 
         return response()->json([
             'success' => true,
@@ -162,13 +173,6 @@ public function index(Request $request)
             ], 401);
         }
 
-        if ($user->role->access_level != 100) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins can delete roles'
-            ], 403);
-        }
-
         $role = Role::find($id);
 
         if (!$role) {
@@ -176,6 +180,10 @@ public function index(Request $request)
                 'success' => false,
                 'message' => 'Role not found'
             ], 404);
+        }
+
+        if (!PermissionCatalog::isAdmin($user) && PermissionCatalog::isAdminRole($role)) {
+            return response()->json(['success' => false, 'message' => 'Only admins can delete an Admin role.'], 403);
         }
 
         $role->delete();

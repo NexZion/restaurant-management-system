@@ -10,6 +10,7 @@ import { Dialog } from "../../components/Popups";
 import { ActionMenu } from "../../components/ActionMenu";
 import { ImageSelectListField } from "../../components/ImageSelectListField";
 import api from "../../axiosClient";
+import { isAllBranchContext } from "../../utils/permissions";
 import { storageUrl } from "../../utils/storageUrl";
 
 const menuTypeOptions = [
@@ -758,26 +759,26 @@ export const Menus = () => {
                   items={[
                     { label: "Edit menu", onClick: () => handleEditMenus(row) },
                     { label: "View menu", onClick: () => handleViewMenus(row) },
-                    {
+                    ...(!isAllBranchContext() ? [{
                       label: "Assign items",
                       onClick: () => openAssignItems(row),
-                    },
-                    {
+                    }] : []),
+                    ...(isAllBranchContext() ? [{
                       label: "Assign branches",
                       onClick: () => openAssignBranches(row),
-                    },
-                    {
+                    }] : []),
+                    ...(!isAllBranchContext() ? [{
                       label:
                         row.branch_availability === true
                           ? "Set unavailable"
                           : "Set available",
                       onClick: () => updateAvailability(row),
-                    },
-                    {
+                    }] : []),
+                    ...(isAllBranchContext() ? [{
                       label: "Delete menu",
                       variant: "danger",
                       onClick: () => handleDeleteMenus(row),
-                    },
+                    }] : []),
                   ]}
                 />
               ),
@@ -899,7 +900,7 @@ export const Menus = () => {
                     onChange={(event) =>
                       setAssignItemsToAllBranches(event.target.checked)
                     }
-                    disabled={isSavingAssignments}
+                    disabled={isSavingAssignments || !isAllBranchContext()}
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-[#454A52] dark:bg-[#121314]"
                   />
                   <span>

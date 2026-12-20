@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\RecipeController;
 use App\Http\Controllers\Api\VariantController;
 use App\Http\Controllers\Api\SupplierController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\InventoryController;
 /*
 |--------------------------------------------------------------------------
 | Authentication Routes
@@ -55,10 +56,15 @@ Route::prefix('auth')->group(function () {
 
 
 
-Route::middleware('auth:api')->group(function () {
+Route::middleware(['auth:api', 'permission'])->group(function () {
 
     Route::apiResource('roles', RoleController::class);
+    Route::put('/roles/{role}/permissions', [RoleController::class, 'customizePermissions']);
     Route::apiResource('users', UserController::class);
+    Route::put('/users/{user}/permissions', [UserController::class, 'customizePermissions']);
+    Route::get('/permissions', [\App\Http\Controllers\Api\PermissionController::class, 'index']);
+    Route::post('/branch-context', [\App\Http\Controllers\Api\BranchContextController::class, 'switch']);
+    Route::get('/branch-context/history', [\App\Http\Controllers\Api\BranchContextController::class, 'history']);
     Route::apiResource('customers', CustomerController::class);
     Route::apiResource('suppliers', SupplierController::class);
     Route::get('/reports', [ReportController::class, 'index']);
@@ -69,6 +75,11 @@ Route::middleware('auth:api')->group(function () {
     Route::get('/menu-items/{menuItem}/availability', [MenuItemAvailabilityController::class, 'show']);
     Route::put('/menu-items/{menuItem}/availability', [MenuItemAvailabilityController::class, 'update']);
     Route::apiResource('raw-materials', RawMaterialController::class);
+    Route::get('/inventory', [InventoryController::class, 'index']);
+    Route::post('/inventory/adjustments', [InventoryController::class, 'adjust']);
+    Route::get('/goods-received-notes', [InventoryController::class, 'grns']);
+    Route::post('/goods-received-notes', [InventoryController::class, 'storeGrn']);
+    Route::get('/goods-received-notes/{goodsReceivedNote}', [InventoryController::class, 'showGrn']);
     Route::apiResource('units', UnitController::class);
     Route::apiResource('recipes', RecipeController::class);
     Route::apiResource('variants', VariantController::class);

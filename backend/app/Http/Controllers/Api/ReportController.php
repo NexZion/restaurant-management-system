@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\OrderPayment;
 use App\Models\Recipe;
 use App\Models\Supplier;
+use App\Support\BranchContext;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -23,8 +24,9 @@ class ReportController extends Controller
 
         $from = Carbon::parse($filters['from'] ?? now()->subDays(29)->toDateString())->startOfDay();
         $to = Carbon::parse($filters['to'] ?? now()->toDateString())->endOfDay();
-        $userBranchId = $request->user()?->branch_id;
-        $branchId = $userBranchId ?: ($filters['branch_id'] ?? null);
+        $context = $request->attributes->get('branch_context');
+        $activeBranchId = BranchContext::id($request);
+        $branchId = $activeBranchId ?? ($context === 'all' ? ($filters['branch_id'] ?? null) : null);
 
         $ordersQuery = Order::with([
             'branch:id,name',
@@ -201,8 +203,13 @@ class ReportController extends Controller
         ])->sortByDesc('estimated_quantity')->values();
 
         $branchesQuery = Branch::query()->where('status', 'active')->orderBy('name');
-        if ($userBranchId) $branchesQuery->where('id', $userBranchId);
-        $suppliers = Supplier::orderBy('company_name')->get([
+        if ($activeBranchId) $branchesQuery->where('id', $activeBranchId);
+        $suppliers = Supplier::query()
+            ->when($branchId, fn ($query) => $query->where(function ($scope) use ($branchId) {
+                $scope->whereDoesntHave('goodsReceivedNotes')
+                    ->orWhereHas('goodsReceivedNotes', fn ($grns) => $grns->where('branch_id', $branchId));
+            }))
+            ->orderBy('company_name')->get([
             'id', 'supplier_code', 'company_name', 'contact_person', 'email', 'phone', 'city', 'district', 'status',
         ]);
 

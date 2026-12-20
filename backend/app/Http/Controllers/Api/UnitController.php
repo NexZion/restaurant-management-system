@@ -6,12 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Models\Unit;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class UnitController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(['success' => true, 'data' => Unit::with('baseUnit')->orderBy('name')->get()]);
+        $branchId = BranchContext::id($request);
+        return response()->json(['success' => true, 'data' => Unit::query()
+            ->when($branchId, fn ($query) => $query->where(function ($scope) use ($branchId) {
+                $scope->whereHas('rawMaterials.branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                    ->orWhereHas('recipeMaterials.rawMaterial.branches', fn ($branches) => $branches->where('branches.id', $branchId));
+            }))
+            ->with('baseUnit')->orderBy('name')->get()]);
     }
 
     public function store(Request $request)

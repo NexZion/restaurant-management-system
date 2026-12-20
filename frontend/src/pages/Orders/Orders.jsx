@@ -22,6 +22,7 @@ import { Stepper } from "../../components/Stepper";
 import api from "../../axiosClient";
 import { getStoredUser } from "../../utils/authStorage";
 import { storageUrl } from "../../utils/storageUrl";
+import { getActiveBranchId, hasPermission, isAllBranchContext } from "../../utils/permissions";
 
 const formatText = (value) => {
   if (!value) return "N/A";
@@ -225,8 +226,8 @@ export const Orders = () => {
   const [isDisabledWhatsapp, setIsDisabledWhatsapp] = useState(false);
   const [selectedImageOptionLarge, setSelectedImageOptionLarge] = useState("")
   const currentUser = getStoredUser();
-  const canEditUnitPrice =
-    Number(currentUser?.role?.access_level ?? currentUser?.access_level ?? 0) > 70;
+  const allBranches = isAllBranchContext();
+  const canEditUnitPrice = hasPermission(currentUser, "orders.price_override");
   const selectedMenuItemForForm = menuItems.find(
     (item) => String(item.id) === String(formData.menuItem),
   );
@@ -289,6 +290,7 @@ export const Orders = () => {
       const ordersData = response.data.data.map((order) => ({
         id: order.id,
         orderNo: order.order_number,
+        branchName: order.branch?.name || "—",
         customer: customerName(order.customer),
         customerId: String(order.customer?.id || order.customer_id || ""),
         type: formatText(order.order_type),
@@ -382,8 +384,7 @@ export const Orders = () => {
 
   const fetchMenuItems = async () => {
     try {
-      const storedUser = getStoredUser();
-      const branchId = storedUser?.branch_id || storedUser?.branch?.id;
+      const branchId = getActiveBranchId();
       const response = await api.get("/menu-items", {
         params: branchId ? { branch_id: branchId } : {},
       });
@@ -965,13 +966,14 @@ export const Orders = () => {
   };
 
   const handleSubmitOrder = async (status = "confirmed") => {
+    if (allBranches) return;
     if (status !== "draft" && !validateSubmit()) return;
     if (status === "draft") setFieldErrors({});
 
     setIsSubmitting(true);
 
     const currentUser = getStoredUser();
-    const branchId = currentUser?.branch_id || currentUser?.branch?.id || null;
+    const branchId = getActiveBranchId() || currentUser?.branch_id || currentUser?.branch?.id || null;
     console.log("Current User:", currentUser);
     console.log("Branch ID:", branchId);
     console.log("Order Items Total:", orderItemsTotal);
@@ -1183,7 +1185,7 @@ export const Orders = () => {
         @page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;margin:0;width:100%}
         h1{text-align:center;font-size:21px;margin:0 0 3px}.subtitle{text-align:center;margin-bottom:12px}.meta{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:8px 0;line-height:1.6}
         table{width:100%;border-collapse:collapse;margin:10px 0}th{text-align:left;border-bottom:1px solid #000;padding:4px 0}td{padding:6px 0;vertical-align:top;border-bottom:1px dotted #aaa}td.amount,th.amount{text-align:right;white-space:nowrap}small{display:block;font-size:10px;margin-top:3px}.totals{border-top:1px dashed #000;padding-top:6px}.total{display:flex;justify-content:space-between;padding:3px 0}.strong{font-weight:700;font-size:14px;border-top:1px solid #000;margin-top:4px;padding-top:7px}.footer{text-align:center;border-top:1px dashed #000;margin-top:12px;padding-top:9px}
-      </style></head><body><h1>${escapeHtml(order.branch?.name || "RECEIPT")}</h1><div class="subtitle">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escapeHtml(order.order_number || `#${order.id}`)}<br>${table ? `<b>Table:</b> ${escapeHtml(table)}<br>` : ""}<b>Type:</b> ${escapeHtml(formatText(order.order_type))}<br><b>Date:</b> ${escapeHtml(orderDate)}<br><b>Customer:</b> ${escapeHtml(customerName(order.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${items || "<tr><td colspan=\"2\">No items</td></tr>"}</tbody></table><div class="totals">${totalRow("Subtotal", order.subtotal ?? order.sub_total ?? 0)}${Number(order.discount_total || 0) ? totalRow("Discount", -Number(order.discount_total)) : ""}${Number(order.tax_total || 0) ? totalRow("Tax", order.tax_total) : ""}${Number(order.service_charge_total || 0) ? totalRow("Service charge", order.service_charge_total) : ""}${totalRow("Total", order.grand_total, true)}${paidRow}${cashReceivedRow}${changeGivenRow}${balanceRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
+      </style></head><body><h1>${escapeHtml(order.branch?.name || "RECEIPT")}</h1><div class="subtitle">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escapeHtml(order.order_number || `#${order.id}`)}<br>${table ? `<b>Table:</b> ${escapeHtml(table)}<br>` : ""}<b>Type:</b> ${escapeHtml(formatText(order.order_type))}<br><b>Date:</b> ${escapeHtml(orderDate)}<br><b>Customer:</b> ${escapeHtml(customerName(order.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${items || "<tr><td colspan=\"2\">No items</td></tr>"}</tbody></table><div class="totals">${totalRow("Subtotal", order.subtotal ?? order.sub_total ?? 0)}${Number(order.discount_total || 0) ? totalRow("Discount", -Number(order.discount_total)) : ""}${Number(order.tax_total || 0) ? totalRow("Tax", order.tax_total) : ""}${Number(order.service_charge_total || 0) ? totalRow(order.order_type === "delivery" ? "Delivery charges" : "Service charge", order.service_charge_total) : ""}${totalRow("Total", order.grand_total, true)}${paidRow}${cashReceivedRow}${changeGivenRow}${balanceRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
       printWindow.document.close();
     } catch (error) {
       printWindow.close();
@@ -1392,6 +1394,7 @@ export const Orders = () => {
   ];
 
   const columns = [
+    ...(allBranches ? [{ key: "branchName", label: "Branch", sortable: true }] : []),
     { key: "orderNo", label: "Order No", sortable: true },
     { key: "customer", label: "Customer", sortable: true },
     { key: "date", label: "Date", sortable: true },
@@ -1438,6 +1441,8 @@ export const Orders = () => {
         </div>
         <Button
           variant="primary"
+          disabled={allBranches}
+          title={allBranches ? "Select a branch to create an order" : undefined}
           onClick={() => {
             setIsFormRole(true);
             setIsItemsOnlyEdit(false);
@@ -1602,6 +1607,7 @@ export const Orders = () => {
                     },
                     { label: "Pay for payment", onClick: () => handlePayOrder(row) },
                   ].filter((item) => {
+                    if (allBranches && !["View order", "Print KOT", "Print Bill"].includes(item.label)) return false;
                     const orderStatus = String(row.rawStatus || "").toLowerCase();
                     if (item.label === "Pay for payment" && row.rawPaymentStatus === "paid") {
                       return false;
@@ -1701,9 +1707,9 @@ export const Orders = () => {
         secondaryButtonText="Cancel"
         thirdButtonText="Save Draft"
         showThirdButton={!isItemsOnlyEdit && (!isEditMode || editingOrder?.status === "draft")}
-        primaryButtonDisabled={isSubmitting}
+        primaryButtonDisabled={allBranches || isSubmitting}
         secondaryButtonDisabled={isSubmitting}
-        thirdButtonDisabled={isSubmitting}
+        thirdButtonDisabled={allBranches || isSubmitting}
         onPrimaryButtonClick={() =>
           handleSubmitOrder(
             isEditMode
@@ -2136,7 +2142,7 @@ export const Orders = () => {
         {!isItemsOnlyEdit && <>
         <div className="mt-4 grid gap-3.5 md:grid-cols-2">
           <TextField
-            label="Service Charge"
+            label={formData.orderType === "delivery" ? "Delivery charges" : "Service charge"}
             type="number"
             min="0"
             value={formData.serviceCharge}
@@ -2144,7 +2150,7 @@ export const Orders = () => {
             helperText={
               canEditUnitPrice
                 ? ""
-                : "Only roles with access level above 70 can change service charge."
+                : `Only roles with access level above 70 can change ${formData.orderType === "delivery" ? "delivery charges" : "service charge"}.`
             }
             onChange={(e) =>
               canEditUnitPrice &&
@@ -2250,7 +2256,7 @@ export const Orders = () => {
                 </span>
               </div>
               <div className="flex items-center justify-between px-3.5 py-2.5 text-sm">
-                <span className="text-gray-700 dark:text-[#D0D6E0]">Service charge</span>
+                <span className="text-gray-700 dark:text-[#D0D6E0]">{formData.orderType === "delivery" ? "Delivery charges" : "Service charge"}</span>
                 <span className="font-medium text-gray-900 dark:text-[#F7F8F8]">
                   {formatMoney(serviceChargeAmount)}
                 </span>
@@ -2819,7 +2825,7 @@ export const Orders = () => {
                           ["Subtotal", formatMoney(viewOrder.subtotal ?? viewOrder.sub_total)],
                           ["Discounts", formatMoney(viewOrder.discount_total)],
                           ["Tax", formatMoney(viewOrder.tax_total)],
-                          ["Service charge", formatMoney(viewOrder.service_charge_total)],
+                          [viewOrder.order_type === "delivery" ? "Delivery charges" : "Service charge", formatMoney(viewOrder.service_charge_total)],
                           ["Paid", formatMoney(viewOrder.paid_total)],
                           ["Balance due", formatMoney(viewOrder.balance_due)],
                         ].map(([label, value]) => (

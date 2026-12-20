@@ -7,14 +7,18 @@ use App\Models\MenuItemImage;
 use App\Http\Requests\StoreMenuItemImageRequest;
 use App\Http\Requests\UpdateMenuItemImageRequest;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Request;
+use App\Support\BranchContext;
 
 class MenuItemImageController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         return response()->json([
             'success' => true,
-            'data' => MenuItemImage::with('menuItem')->get()
+            'data' => MenuItemImage::with('menuItem')
+                ->when(BranchContext::id($request), fn ($query, $branchId) => $query->whereHas('menuItem.branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+                ->get()
         ]);
     }
 

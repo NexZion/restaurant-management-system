@@ -2,10 +2,16 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "./Icons";
 import { logoutUser } from "../utils/logout";
+import { getStoredUser } from "../utils/authStorage";
+import { hasPermission, isAllBranchContext } from "../utils/permissions";
 
 export const TopBar = ({ onMenuClick }) => {
   const navigate = useNavigate();
   const [showNotifications, setShowNotifications] = useState(false);
+  const currentUser = getStoredUser();
+  const branchContext = localStorage.getItem("BRANCH_CONTEXT") || "all";
+  const branchContextLabel = localStorage.getItem("BRANCH_CONTEXT_LABEL") || "All branches";
+  const allBranches = isAllBranchContext();
 
   const handleLogout = async () => {
     await logoutUser({ navigate });
@@ -36,6 +42,11 @@ export const TopBar = ({ onMenuClick }) => {
           </svg>
         </button>
         {/* Page title or breadcrumbs can go here */}
+        {hasPermission(currentUser, "branch_context.switch") && (
+          <span className="hidden rounded-full border border-slate-200 px-2.5 py-1 text-xs text-slate-600 sm:inline-flex dark:border-[#1F2226] dark:text-[#D0D6E0]">
+            {branchContext === "all" ? "All branches" : branchContextLabel}
+          </span>
+        )}
       </div>
 
       {/* Right side - Notification and Logout buttons */}
@@ -43,8 +54,9 @@ export const TopBar = ({ onMenuClick }) => {
         <button
           type="button"
           onClick={() => navigate("/pos/new-order")}
-          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
-          title="Open new order terminal"
+          disabled={allBranches}
+          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
+          title={allBranches ? "Select a branch to start an order" : "Open new order terminal"}
           aria-label="Open new order terminal"
         >
           <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -55,8 +67,9 @@ export const TopBar = ({ onMenuClick }) => {
         <button
           type="button"
           onClick={() => navigate("/kitchen-display")}
-          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
-          title="Open kitchen display"
+          disabled={allBranches}
+          className="rounded-lg border border-transparent p-2 text-slate-600 transition-all duration-200 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#D0D6E0] dark:hover:border-white/8 dark:hover:bg-[#1A1C20] dark:hover:text-white"
+          title={allBranches ? "Select a branch to open kitchen display" : "Open kitchen display"}
           aria-label="Open kitchen display"
         >
           <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">

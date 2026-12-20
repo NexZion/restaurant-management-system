@@ -89,6 +89,17 @@ class PaymentController extends Controller
             ];
         });
 
+        if (!in_array('orders.view_delivery_details', $request->user()->effectivePermissions(), true)) {
+            foreach ([
+                'delivery_name', 'delivery_address_line1', 'delivery_address_line2', 'delivery_city',
+                'delivery_district', 'delivery_postal_code', 'delivery_phone', 'billing_name',
+                'billing_address_line1', 'billing_address_line2', 'billing_city', 'billing_district',
+                'billing_postal_code', 'billing_phone',
+            ] as $field) {
+                $result['order']->setAttribute($field, null);
+            }
+        }
+
         return response()->json([
             'success' => true,
             'message' => $result['remaining_balance'] === 0.0

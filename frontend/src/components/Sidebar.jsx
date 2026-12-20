@@ -8,8 +8,9 @@ import { Icon } from "./Icons";
 import { useTheme } from "../context/ThemeContext";
 import { storageUrl } from "../utils/storageUrl";
 import { logoutUser } from "../utils/logout";
-import { ToggleSwitch } from "./DataFields";
+import { SelectField, ToggleSwitch } from "./DataFields";
 import api from "../axiosClient";
+import { hasPermission, isAllBranchContext } from "../utils/permissions";
 
 export const Sidebar = ({
   isOpen = false,
@@ -40,13 +41,44 @@ export const Sidebar = ({
   const { isDarkMode, toggleTheme } = useTheme();
 
   const [expandedGroups, setExpandedGroups] = useState({});
+  const [branches, setBranches] = useState([]);
+  const [branchContext, setBranchContext] = useState(() => localStorage.getItem("BRANCH_CONTEXT") || "all");
+  const allBranches = isAllBranchContext();
+  const permissionForMenuPath = (path = "") => {
+    const normalized = path.toLowerCase();
+    if (normalized.includes("materials")) return "materials.view";
+    if (normalized.includes("units")) return "units.view";
+    if (normalized.includes("inventory")) return normalized.includes("reports") ? "reports.view" : "inventory.view";
+    if (normalized.includes("/grn")) return "grn.view";
+    if (normalized.includes("payments")) return normalized.includes("reports") ? "reports.view" : "payments.view";
+    if (normalized.includes("orders")) return normalized.includes("reports") ? "reports.view" : "orders.view";
+    if (normalized.includes("reports")) return "reports.view";
+    if (normalized.includes("tables")) return "tables.view";
+    if (normalized.includes("branches")) return "branches.view";
+    if (normalized.includes("roles")) return "roles.view";
+    if (normalized.includes("recipes")) return "recipes.view";
+    if (normalized.includes("variants")) return "variants.view";
+    return "menu.view";
+  };
+  const visibleMenuItems = useMemo(() => menuItems.map((item) => {
+    if (allBranches && item.type === "group" && item.name.toLowerCase() === "orders") return null;
+    if (item.type === "item") {
+      const permission = item.path === "/dashboard" ? "dashboard.view"
+        : item.path === "/customers" ? "customers.view"
+          : item.path === "/suppliers" ? "suppliers.view"
+            : item.path === "/users" ? "users.view" : "settings.view";
+      return hasPermission(user, permission) ? item : null;
+    }
+    const items = item.items.filter((child) => hasPermission(user, permissionForMenuPath(child.path)));
+    return items.length ? { ...item, items } : null;
+  }).filter(Boolean), [allBranches, user]);
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
 
   const profileMenuRef = useRef(null);
 
   useEffect(() => {
-    if (user.role?.name || !user.role_id) return;
+    if (Array.isArray(user.permissions) || !user.role_id) return;
 
     api.get("auth/me")
       .then(({ data }) => {
@@ -58,6 +90,29 @@ export const Sidebar = ({
         // Keep the stored profile if it cannot be refreshed.
       });
   }, [user.role?.name, user.role_id]);
+
+  useEffect(() => {
+    if (!hasPermission(user, "branch_context.switch")) return;
+    api.get("/branches", { params: { per_page: 1000 } })
+      .then(({ data }) => setBranches(data?.data?.data || []))
+      .catch(() => setBranches([]));
+  }, [user]);
+
+  const changeBranchContext = async (event) => {
+    const nextContext = event.target.value;
+    const nextContextLabel = nextContext === "all"
+      ? "All branches"
+      : branches.find((branch) => String(branch.id) === String(nextContext))?.name || "Branch";
+    try {
+      await api.post("/branch-context", { context: nextContext });
+      setBranchContext(nextContext);
+      localStorage.setItem("BRANCH_CONTEXT", nextContext);
+      localStorage.setItem("BRANCH_CONTEXT_LABEL", nextContextLabel);
+      window.location.reload();
+    } catch (error) {
+      console.error("Could not change branch context:", error);
+    }
+  };
 
   const toggleGroup = (groupName) => {
     setExpandedGroups((prev) =>
@@ -151,7 +206,7 @@ export const Sidebar = ({
 
         <div className={`flex flex-1 flex-col gap-3.5 overflow-y-auto py-3.5 sm:gap-5 sm:py-4.5 ${isDesktopCollapsed ? "px-1.5" : "px-2.5"}`}>
           <div className="flex flex-col gap-1">
-            {menuItems.map((item, index) =>
+            {visibleMenuItems.map((item, index) =>
               item.type === "item" ? (
                 <Link
                   key={index}
@@ -255,6 +310,21 @@ export const Sidebar = ({
             )}
           </div>
         </div>
+
+        {hasPermission(user, "branch_context.switch") && !isDesktopCollapsed && (
+          <div className="mx-3 mb-2 flex-shrink-0">
+            <SelectField
+              label="Branch context"
+              value={branchContext}
+              options={[
+                { value: "all", label: "All branches" },
+                ...branches.map((branch) => ({ value: String(branch.id), label: branch.name })),
+              ]}
+              onChange={changeBranchContext}
+              fullWidth
+            />
+          </div>
+        )}
 
         <div className="relative flex-shrink-0" ref={profileMenuRef}>
           {isProfileMenuOpen && (

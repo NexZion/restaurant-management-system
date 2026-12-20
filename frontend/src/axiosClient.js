@@ -21,6 +21,17 @@ axiosClient.interceptors.request.use(
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
+        const branchContext = localStorage.getItem("BRANCH_CONTEXT");
+        let user = {};
+        try {
+            user = JSON.parse(localStorage.getItem("USER") || "{}");
+        } catch {
+            user = {};
+        }
+        const canSwitchBranchContext = Number(user?.role?.access_level) >= 100 || user?.role?.name?.toLowerCase() === "admin";
+        if (branchContext && canSwitchBranchContext) {
+            config.headers["X-Branch-Context"] = branchContext;
+        }
         return config;   
     }, (error) => {
         return Promise.reject(error);

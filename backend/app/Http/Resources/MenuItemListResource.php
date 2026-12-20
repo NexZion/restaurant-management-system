@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use App\Support\BranchContext;
 
 class MenuItemListResource extends JsonResource
 {
@@ -14,7 +15,7 @@ class MenuItemListResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $branchId = $request->user()?->branch_id ?? $request->integer('branch_id');
+        $branchId = BranchContext::id($request);
         $branch = $branchId
             ? $this->branches->firstWhere('id', $branchId)
             : null;

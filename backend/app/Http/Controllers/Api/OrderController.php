@@ -8,9 +8,11 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\MenuItem;
+use App\Models\Customer;
 use App\Http\Requests\StoreOrderRequest;
 use App\Http\Requests\UpdateOrderRequest;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class OrderController extends Controller
 {
@@ -25,7 +27,13 @@ class OrderController extends Controller
             'assignedBy',
             'items.menuItem.images',
             'payments'
-        ])->latest()->get();
+        ])->when($request->attributes->get('branch_context') !== 'all' && $request->attributes->has('branch_context'), function ($query) use ($request): void {
+            $query->where('branch_id', (int) $request->attributes->get('branch_context'));
+        })->when(!$request->attributes->has('branch_context') && $request->user()?->branch_id, function ($query) use ($request): void {
+            $query->where('branch_id', $request->user()->branch_id);
+        })->latest()->get();
+
+        $orders = $this->redactDeliveryDetails($orders, $request);
 
         return response()->json([
             'success' => true,
@@ -43,15 +51,19 @@ class OrderController extends Controller
             'items.menuItem',
         ])->whereIn('status', ['confirmed', 'preparing', 'ready']);
 
-        if ($request->user()?->branch_id) {
+        if ($request->attributes->has('branch_context') && $request->attributes->get('branch_context') !== 'all') {
+            $query->where('branch_id', (int) $request->attributes->get('branch_context'));
+        } elseif ($request->user()?->branch_id) {
             $query->where('branch_id', $request->user()->branch_id);
         } elseif ($request->filled('branch_id')) {
             $query->where('branch_id', $request->integer('branch_id'));
         }
 
+        $orders = $this->redactDeliveryDetails($query->orderBy('ordered_at')->limit(100)->get(), $request);
+
         return response()->json([
             'success' => true,
-            'data' => $query->orderBy('ordered_at')->limit(100)->get(),
+            'data' => $orders,
         ]);
     }
 
@@ -59,12 +71,13 @@ class OrderController extends Controller
     {
         $validated = $request->validated();
         $orderItems = collect($validated['items'] ?? []);
-        $accessLevel = (int) ($request->user()?->role?->access_level ?? 0);
+        $canOverridePrices = in_array('orders.price_override', $request->user()->effectivePermissions(), true);
 
-        $branchId = $request->user()?->branch_id ?? $validated['branch_id'] ?? null;
+        $branchId = BranchContext::id($request) ?? $validated['branch_id'] ?? null;
+        $this->ensureCustomerBranch($branchId ? (int) $branchId : null, isset($validated['customer_id']) ? (int) $validated['customer_id'] : null);
         $orderItems = collect($this->validateVariantSelections($orderItems->all(), $branchId));
 
-        if ($accessLevel <= 70) {
+        if (!$canOverridePrices) {
             foreach ($orderItems as $itemPayload) {
                 $menuItem = MenuItem::with(['variantOptions', 'branches'])->findOrFail($itemPayload['menu_item_id']);
                 $variantPrice = collect($itemPayload['variant_options'] ?? [])->sum(function ($selected) use ($menuItem) {
@@ -89,12 +102,41 @@ class OrderController extends Controller
         $order = DB::transaction(function () use ($validated, $orderItems, $request) {
             $orderPayload = $validated;
             unset($orderPayload['items']);
+            $deliveryDetails = $orderPayload['delivery_details'] ?? [];
+            $billingDetails = $orderPayload['billing_details'] ?? [];
+            unset($orderPayload['delivery_details'], $orderPayload['billing_details']);
+            if (($orderPayload['order_type'] ?? null) === 'delivery') {
+                if (empty($orderPayload['customer_id']) && ($orderPayload['status'] ?? 'confirmed') !== 'draft' && !empty($deliveryDetails['phone'])) {
+                    $customer = Customer::firstOrCreate(
+                        ['phone' => $deliveryDetails['phone']],
+                        [
+                            'customer_code' => Customer::generateCustomerCode(),
+                            'first_name' => $deliveryDetails['name'] ?? 'Delivery customer',
+                            'address_line1' => $deliveryDetails['address_line1'] ?? null,
+                            'address_line2' => $deliveryDetails['address_line2'] ?? null,
+                            'city' => $deliveryDetails['city'] ?? null,
+                            'district' => $deliveryDetails['district'] ?? null,
+                            'postal_code' => $deliveryDetails['postal_code'] ?? null,
+                            'customer_type' => 'regular',
+                            'status' => 'active',
+                        ]
+                    );
+                    $orderPayload['customer_id'] = $customer->id;
+                }
+                foreach (['delivery' => $deliveryDetails, 'billing' => $billingDetails] as $prefix => $details) {
+                    foreach (['name', 'address_line1', 'address_line2', 'city', 'district', 'postal_code', 'phone'] as $field) {
+                        $orderPayload["{$prefix}_{$field}"] = $details[$field] ?? null;
+                    }
+                }
+            }
             $tableIds = $orderPayload['table_ids'] ?? (isset($orderPayload['table_id']) ? [$orderPayload['table_id']] : []);
             unset($orderPayload['table_ids']);
 
             $orderNumber = $orderPayload['order_number'] ?? $this->generateOrderNumber();
-            $orderPayload['branch_id'] =
-                $request->user()?->branch_id ?? $orderPayload['branch_id'] ?? null;
+            $orderPayload['branch_id'] = BranchContext::id($request) ?? $orderPayload['branch_id'] ?? null;
+            if (!empty($orderPayload['customer_id']) && !empty($orderPayload['branch_id'])) {
+                Customer::whereKey($orderPayload['customer_id'])->first()?->branches()->syncWithoutDetaching([(int) $orderPayload['branch_id']]);
+            }
             $orderPayload['order_source'] = $orderPayload['order_source'] ?? 'admin_dashboard';
             $subTotal = $orderItems->sum(function ($itemPayload) {
                 return (float) $itemPayload['unit_price'] * (int) $itemPayload['quantity'];
@@ -103,7 +145,7 @@ class OrderController extends Controller
                 return (float) ($itemPayload['discount'] ?? 0) * (int) $itemPayload['quantity'];
             });
             $discount = $itemDiscount + (float) ($orderPayload['discount_total'] ?? 0);
-            $canEditCharges = (int) ($request->user()?->role?->access_level ?? 0) > 70;
+            $canEditCharges = in_array('orders.price_override', $request->user()->effectivePermissions(), true);
             $includeTax = $canEditCharges && filter_var($orderPayload['include_tax'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $taxableAmount = max(0, $subTotal - $discount);
             $taxTotal = $includeTax ? round($taxableAmount * 0.18, 2) : 0;
@@ -153,8 +195,26 @@ class OrderController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Order created successfully',
-            'data' => $order->load('items')
+            'data' => $this->redactDeliveryDetails(collect([$order->load('items')]), $request)->first()
         ], 201);
+    }
+
+    private function ensureCustomerBranch(?int $branchId, ?int $customerId): void
+    {
+        if (!$branchId || !$customerId) {
+            return;
+        }
+
+        $belongsToBranch = Customer::query()
+            ->whereKey($customerId)
+            ->where(fn ($query) => $query
+                ->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                ->orWhereHas('orders', fn ($orders) => $orders->where('branch_id', $branchId)))
+            ->exists();
+
+        if (!$belongsToBranch) {
+            throw ValidationException::withMessages(['customer_id' => 'Choose a customer available to the selected branch.']);
+        }
     }
 
     private function validateVariantSelections(array $items, ?int $branchId): array
@@ -218,7 +278,7 @@ class OrderController extends Controller
         return $orderNumber;
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $order = Order::with([
             'branch',
@@ -239,14 +299,60 @@ class OrderController extends Controller
             ], 404);
         }
 
+        $order = $this->redactDeliveryDetails(collect([$order]), $request)->first();
+
         return response()->json([
             'success' => true,
             'data' => $order
         ]);
     }
+
+    private function redactDeliveryDetails(\Illuminate\Support\Collection $orders, Request $request): \Illuminate\Support\Collection
+    {
+        if (in_array('orders.view_delivery_details', $request->user()->effectivePermissions(), true)) {
+            return $orders;
+        }
+
+        $fields = [
+            'delivery_name', 'delivery_address_line1', 'delivery_address_line2', 'delivery_city',
+            'delivery_district', 'delivery_postal_code', 'delivery_phone', 'billing_name',
+            'billing_address_line1', 'billing_address_line2', 'billing_city', 'billing_district',
+            'billing_postal_code', 'billing_phone',
+        ];
+
+        return $orders->each(function (Order $order) use ($fields): void {
+            foreach ($fields as $field) {
+                $order->setAttribute($field, null);
+            }
+            if ($order->relationLoaded('customer')) {
+                $order->unsetRelation('customer');
+            }
+        });
+    }
     public function update(UpdateOrderRequest $request, Order $order)
     {
         $validated = $request->validated();
+        $effectivePermissions = $request->user()->effectivePermissions();
+        $statusPermission = match ($validated['status'] ?? null) {
+            'cancelled' => 'orders.cancel',
+            'out_for_delivery', 'delivered' => 'orders.delivery.update',
+            'preparing', 'ready', 'served' => 'orders.kitchen.update',
+            default => null,
+        };
+        if (!in_array('orders.update', $effectivePermissions, true) && $statusPermission
+            && in_array($statusPermission, $effectivePermissions, true)) {
+            $validated = array_intersect_key($validated, ['status' => true]);
+        }
+        $deliveryDetails = $validated['delivery_details'] ?? [];
+        $billingDetails = $validated['billing_details'] ?? [];
+        unset($validated['delivery_details'], $validated['billing_details']);
+        if (($validated['order_type'] ?? $order->order_type) === 'delivery') {
+            foreach (['delivery' => $deliveryDetails, 'billing' => $billingDetails] as $prefix => $details) {
+                foreach (['name', 'address_line1', 'address_line2', 'city', 'district', 'postal_code', 'phone'] as $field) {
+                    if (array_key_exists($field, $details)) $validated["{$prefix}_{$field}"] = $details[$field];
+                }
+            }
+        }
         $tableIds = array_key_exists('table_ids', $validated)
             ? ($validated['table_ids'] ?? [])
             : ($order->tables()->pluck('restaurant_tables.id')->all() ?: (isset($validated['table_id']) ? [$validated['table_id']] : []));
@@ -257,13 +363,32 @@ class OrderController extends Controller
             : ($validated['items_mode'] ?? (in_array($order->status, ['draft', 'confirmed'], true) ? 'replace' : 'append'));
         unset($validated['items_mode']);
         if ($items !== null) {
-            $branchId = $request->user()?->branch_id ?? $validated['branch_id'] ?? null;
+            $branchId = BranchContext::id($request) ?? $validated['branch_id'] ?? null;
+            $this->ensureCustomerBranch($branchId ? (int) $branchId : null, isset($validated['customer_id']) ? (int) $validated['customer_id'] : null);
             $items = $this->validateVariantSelections($items, $branchId);
+            if (!in_array('orders.price_override', $effectivePermissions, true)) {
+                foreach ($items as $itemPayload) {
+                    $menuItem = MenuItem::with(['variantOptions', 'branches'])->findOrFail($itemPayload['menu_item_id']);
+                    $variantPrice = collect($itemPayload['variant_options'] ?? [])->sum(function ($selected) use ($menuItem) {
+                        $option = $menuItem->variantOptions->firstWhere('id', $selected['id']);
+                        return (float) ($option?->pivot?->additional_price ?? 0);
+                    });
+                    $branchSellingPrice = $menuItem->branches
+                        ->first(fn ($branch) => (int) $branch->id === (int) $branchId)
+                        ?->pivot
+                        ?->selling_price;
+                    $expectedPrice = (float) ($branchSellingPrice ?? $menuItem->base_price) + $variantPrice;
+
+                    if (round((float) $itemPayload['unit_price'], 2) !== round($expectedPrice, 2)) {
+                        return response()->json(['success' => false, 'message' => 'Your role cannot change menu item unit prices.'], 403);
+                    }
+                }
+            }
         }
         unset($validated['items']);
         $status = $validated['status'];
         $now = now();
-        $canEditCharges = (int) ($request->user()?->role?->access_level ?? 0) >= 60;
+        $canEditCharges = in_array('orders.price_override', $effectivePermissions, true);
 
         $validated['assigned_by'] = $request->user()?->id;
         if ($items !== null) {
@@ -348,6 +473,26 @@ class OrderController extends Controller
         }
 
         DB::transaction(function () use ($order, $validated, $items, $itemsMode, $tableIds) {
+            if (($validated['order_type'] ?? $order->order_type) === 'delivery'
+                && empty($validated['customer_id'])
+                && ($validated['status'] ?? $order->status) !== 'draft'
+                && !empty($validated['delivery_phone'])) {
+                $customer = Customer::firstOrCreate(
+                    ['phone' => $validated['delivery_phone']],
+                    [
+                        'customer_code' => Customer::generateCustomerCode(),
+                        'first_name' => $validated['delivery_name'] ?? 'Delivery customer',
+                        'address_line1' => $validated['delivery_address_line1'] ?? null,
+                        'address_line2' => $validated['delivery_address_line2'] ?? null,
+                        'city' => $validated['delivery_city'] ?? null,
+                        'district' => $validated['delivery_district'] ?? null,
+                        'postal_code' => $validated['delivery_postal_code'] ?? null,
+                        'customer_type' => 'regular',
+                        'status' => 'active',
+                    ]
+                );
+                $validated['customer_id'] = $customer->id;
+            }
             if ($items !== null) {
                 if ($itemsMode !== 'append') {
                     $order->items()->delete();
@@ -380,7 +525,7 @@ class OrderController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Order updated successfully',
-            'data' => $order
+            'data' => $this->redactDeliveryDetails(collect([$order]), $request)->first()
         ]);
     }
 

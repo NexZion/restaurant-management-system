@@ -60,6 +60,11 @@ class Customer extends Model
         return $this->hasMany(Order::class);
     }
 
+    public function branches()
+    {
+        return $this->belongsToMany(Branch::class, 'branch_customer')->withTimestamps();
+    }
+
     public function scopeApplyFilters(Builder $query, array $filters): Builder
     {
         return $query

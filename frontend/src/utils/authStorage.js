@@ -53,6 +53,13 @@ export const saveAuthSession = ({ token, user, rememberMe }) => {
   } else {
     localStorage.removeItem(BRANCH_ID_KEY);
   }
+
+  const isAdmin = Number(sessionUser?.role?.access_level) >= 100 || sessionUser?.role?.name?.toLowerCase() === "admin";
+  if (isAdmin && !localStorage.getItem("BRANCH_CONTEXT")) {
+    localStorage.setItem("BRANCH_CONTEXT", "all");
+  } else if (!isAdmin) {
+    localStorage.removeItem("BRANCH_CONTEXT");
+  }
 };
 
 export const clearAuthSession = () => {
@@ -61,6 +68,8 @@ export const clearAuthSession = () => {
   localStorage.removeItem(TOKEN_EXPIRY_KEY);
   localStorage.removeItem(ROLE_ID_KEY);
   localStorage.removeItem(BRANCH_ID_KEY);
+  localStorage.removeItem("BRANCH_CONTEXT");
+  localStorage.removeItem("BRANCH_CONTEXT_LABEL");
   localStorage.removeItem("user");
 };
 

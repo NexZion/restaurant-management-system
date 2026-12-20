@@ -21,13 +21,6 @@ public function store(StoreBranchRequest $request)
             ], 401);
         }
 
-        if ($user->role->access_level < 80) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins and managers can create branches'
-            ], 403);
-        }
-
         $branch = Branch::create($request->validated());
 
         return response()->json([
@@ -45,13 +38,6 @@ public function store(StoreBranchRequest $request)
                 'success' => false,
                 'message' => 'Please login first'
             ], 401);
-        }
-
-        if ($user->role->access_level < 80) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins and managers can view branches'
-            ], 403);
         }
 
         $branches = Branch::paginate(
@@ -101,13 +87,6 @@ public function store(StoreBranchRequest $request)
             ], 401);
         }
 
-        if ($user->role->access_level < 80) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins and managers can update branches'
-            ], 403);
-        }
-
         $branch = Branch::find($id);
 
         if (!$branch) {
@@ -135,13 +114,6 @@ public function store(StoreBranchRequest $request)
                 'success' => false,
                 'message' => 'Please login first'
             ], 401);
-        }
-
-        if ($user->role->access_level < 80) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only admins and managers can delete branches'
-            ], 403);
         }
 
         $branch = Branch::find($id);

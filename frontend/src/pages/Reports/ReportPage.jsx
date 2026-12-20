@@ -25,7 +25,7 @@ const ReportFilters = ({ report }) => (
   <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-[#27292D] dark:bg-[#121314]">
     <label className="flex flex-col gap-1 text-xs font-medium text-slate-600 dark:text-[#D0D6E0]">From<input type="date" value={report.from} max={report.to} onChange={(event) => report.setFrom(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 dark:border-[#27292D] dark:bg-[#161719] dark:text-[#F7F8F8]" /></label>
     <label className="flex flex-col gap-1 text-xs font-medium text-slate-600 dark:text-[#D0D6E0]">To<input type="date" value={report.to} min={report.from} onChange={(event) => report.setTo(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 dark:border-[#27292D] dark:bg-[#161719] dark:text-[#F7F8F8]" /></label>
-    <div className="min-w-52"><SelectField label="Branch" value={report.branchId} options={[{ value: "", label: "All available branches" }, ...(report.data?.branches || []).map((branch) => ({ value: String(branch.id), label: branch.name }))]} onChange={(event) => report.setBranchId(event.target.value)} /></div>
+    <div className="min-w-52"><SelectField label="Branch" value={report.branchId} disabled={report.branchLocked} options={[{ value: "", label: "All available branches" }, ...(report.data?.branches || []).map((branch) => ({ value: String(branch.id), label: branch.name }))]} onChange={(event) => report.setBranchId(event.target.value)} /></div>
     <Button variant="secondary" onClick={report.refresh} loading={report.loading}>Refresh</Button>
   </div>
 );
@@ -87,7 +87,7 @@ const reportContent = (kind, data, loading) => {
     <ReportTable title="Customer Activity" columns={[{ key: "customer_code", label: "Customer Code" }, { key: "name", label: "Customer" }, { key: "orders", label: "Orders" }, { key: "sales_label", label: "Sales" }]} rows={(data?.customers || []).map((row) => ({ ...row, sales_label: currency(row.sales) }))} loading={loading} emptyMessage="No identified customer orders in this period." />
   </>;
   if (kind === "inventory") return <>
-    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">Ingredient quantities are estimated from sold menu item quantities and their saved recipes. Stock-on-hand and purchase movements are not currently recorded by the system.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">Ingredient usage is estimated from sold menu item quantities and saved recipes. Live stock balances and supplier receipts are available in Inventory and GRN.</div>
     <ReportTable title="Estimated Ingredient Usage" columns={[{ key: "name", label: "Raw Material" }, { key: "sku", label: "SKU" }, { key: "estimated_quantity", label: "Estimated Quantity" }, { key: "unit", label: "Recipe Unit" }, { key: "menu_items", label: "Used In Menu Items" }]} rows={data?.inventory_usage || []} loading={loading} emptyMessage="No recipe-based ingredient usage for this period." />
   </>;
   if (kind === "branches") return <>

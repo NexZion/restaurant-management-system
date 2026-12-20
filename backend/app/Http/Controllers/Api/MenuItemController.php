@@ -10,12 +10,15 @@ use App\Http\Requests\StoreMenuItemRequest;
 use App\Http\Requests\UpdateMenuItemRequest;
 use App\Http\Resources\MenuItemListResource;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class MenuItemController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $menuItems = MenuItem::with([
+        $menuItems = MenuItem::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->with([
             'menuCategory',
             'images',
             'branches',
@@ -59,7 +62,7 @@ class MenuItemController extends Controller
         ], 201);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $item = MenuItem::with([
             'menuCategory',
@@ -69,7 +72,7 @@ class MenuItemController extends Controller
             'branchVariantAvailabilities',
             'variantOptions.variant',
 
-        ])->find($id);
+        ])->when(BranchContext::id($request), fn ($query, $branchId) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))->find($id);
 
         if (!$item) {
 
@@ -87,7 +90,10 @@ class MenuItemController extends Controller
 
     public function update(UpdateMenuItemRequest $request, $id)
     {
-        $item = MenuItem::find($id);
+        $branchId = BranchContext::id($request);
+        $item = MenuItem::query()
+            ->when($branchId, fn ($query) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->find($id);
 
         if (!$item) {
 
@@ -109,7 +115,15 @@ class MenuItemController extends Controller
         unset($data['branch_assignments'], $data['variant_option_assignments']);
         $item->update($data);
         if ($hasBranchAssignments) {
-            $item->branches()->sync($assignments);
+            if ($branchId) {
+                if (isset($assignments[$branchId])) {
+                    $item->branches()->syncWithoutDetaching([$branchId => $assignments[$branchId]]);
+                } else {
+                    $item->branches()->detach($branchId);
+                }
+            } else {
+                $item->branches()->sync($assignments);
+            }
         }
         $item->variantOptions()->sync($variantAssignments);
         $item->branchVariantAvailabilities()
@@ -124,9 +138,12 @@ class MenuItemController extends Controller
         ]);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
-        $item = MenuItem::find($id);
+        $branchId = BranchContext::id($request);
+        $item = MenuItem::query()
+            ->when($branchId, fn ($query) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->find($id);
 
         if (!$item) {
 
@@ -134,6 +151,12 @@ class MenuItemController extends Controller
                 'success' => false,
                 'message' => 'Menu item not found'
             ], 404);
+        }
+
+        if ($branchId) {
+            $item->branches()->detach($branchId);
+            \App\Models\BranchMenuItemVariantOption::where('branch_id', $branchId)->where('menu_item_id', $item->id)->delete();
+            return response()->json(['success' => true, 'message' => 'Menu item removed from the selected branch.']);
         }
 
         $item->delete();

@@ -11,8 +11,15 @@ class Role extends Model
         protected $fillable = [
         'name',
         'description',
-        'access_level'
+        'access_level',
+        'permission_mode',
+        'permissions',
     ];
+
+    protected function casts(): array
+    {
+        return ['permissions' => 'array'];
+    }
 
     public function users()
     {

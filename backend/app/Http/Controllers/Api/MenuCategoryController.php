@@ -8,14 +8,19 @@ use App\Http\Requests\StoreMenuCategoryRequest;
 use App\Http\Requests\UpdateMenuCategoryRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use App\Support\BranchContext;
 
 class MenuCategoryController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
+        $branchId = BranchContext::id($request);
         return response()->json([
             'success' => true,
-            'data' => MenuCategory::withCount('menuItems')->get()
+            'data' => MenuCategory::query()
+                ->when($branchId, fn ($query) => $query->whereHas('menuItems.branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+                ->withCount(['menuItems' => fn ($items) => $items->when($branchId, fn ($itemsQuery) => $itemsQuery->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))])
+                ->get()
         ]);
     }
 
@@ -35,9 +40,12 @@ class MenuCategoryController extends Controller
         ], 201);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
-        $category = MenuCategory::with(['menuItems.images'])->find($id);
+        $branchId = BranchContext::id($request);
+        $category = MenuCategory::with(['menuItems' => fn ($items) => $items->when($branchId, fn ($itemsQuery) => $itemsQuery->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))->with('images')])
+            ->when($branchId, fn ($query) => $query->whereHas('menuItems.branches', fn ($branches) => $branches->where('branches.id', $branchId)))
+            ->find($id);
 
         if (!$category) {
 

@@ -27,6 +27,22 @@ class UpdateOrderRequest extends FormRequest
             'seat_count' => 'nullable|integer|min:1',
 
             'customer_id' => 'nullable|exists:customers,id',
+            'delivery_details' => 'nullable|array',
+            'delivery_details.name' => 'nullable|string|max:255',
+            'delivery_details.address_line1' => 'nullable|string|max:255',
+            'delivery_details.address_line2' => 'nullable|string|max:255',
+            'delivery_details.city' => 'nullable|string|max:100',
+            'delivery_details.district' => 'nullable|string|max:100',
+            'delivery_details.postal_code' => 'nullable|string|max:20',
+            'delivery_details.phone' => 'nullable|string|max:30',
+            'billing_details' => 'nullable|array',
+            'billing_details.name' => 'nullable|string|max:255',
+            'billing_details.address_line1' => 'nullable|string|max:255',
+            'billing_details.address_line2' => 'nullable|string|max:255',
+            'billing_details.city' => 'nullable|string|max:100',
+            'billing_details.district' => 'nullable|string|max:100',
+            'billing_details.postal_code' => 'nullable|string|max:20',
+            'billing_details.phone' => 'nullable|string|max:30',
 
             'order_type' => 'required|in:dine_in,takeaway,delivery,bulk',
 

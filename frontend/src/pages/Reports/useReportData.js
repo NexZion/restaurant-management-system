@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../../axiosClient";
+import { getBranchContext, isAllBranchContext } from "../../utils/permissions";
 
 const localDate = (date) => {
   const year = date.getFullYear();
@@ -15,7 +16,8 @@ export const useReportData = () => {
     return localDate(date);
   });
   const [to, setTo] = useState(() => localDate(new Date()));
-  const [branchId, setBranchId] = useState("");
+  const [branchId, setBranchId] = useState(() => /^\d+$/.test(getBranchContext()) ? getBranchContext() : "");
+  const branchLocked = !isAllBranchContext();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -38,5 +40,5 @@ export const useReportData = () => {
   }, [from, to, branchId]);
 
   useEffect(() => { load(); }, [load]);
-  return { from, setFrom, to, setTo, branchId, setBranchId, data, loading, error, refresh: load };
+  return { from, setFrom, to, setTo, branchId, setBranchId, branchLocked, data, loading, error, refresh: load };
 };

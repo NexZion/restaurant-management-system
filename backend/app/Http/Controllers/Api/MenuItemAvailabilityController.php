@@ -9,6 +9,7 @@ use App\Models\VariantOption;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class MenuItemAvailabilityController extends Controller
 {
@@ -17,7 +18,7 @@ class MenuItemAvailabilityController extends Controller
         $data = $request->validate([
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
         ]);
-        $branchId = (int) $data['branch_id'];
+        $branchId = BranchContext::id($request) ?? (int) $data['branch_id'];
         $branchItem = $menuItem->branches()->whereKey($branchId)->first();
         $branchOptions = $menuItem->branchVariantAvailabilities()
             ->where('branch_id', $branchId)
@@ -49,6 +50,9 @@ class MenuItemAvailabilityController extends Controller
 
     public function update(Request $request, MenuItem $menuItem)
     {
+        if (BranchContext::isAll($request)) {
+            throw ValidationException::withMessages(['branch_id' => 'Select one branch before changing menu availability.']);
+        }
         $data = $request->validate([
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'is_available' => ['required', 'boolean'],
@@ -65,7 +69,7 @@ class MenuItemAvailabilityController extends Controller
             ]);
         }
 
-        $branchId = (int) $data['branch_id'];
+        $branchId = BranchContext::id($request) ?? (int) $data['branch_id'];
         DB::transaction(function () use ($menuItem, $data, $branchId) {
             $branchItem = $menuItem->branches()->whereKey($branchId)->first();
             $branchItemValues = [

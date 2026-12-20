@@ -27,6 +27,7 @@ class UpdateRoleRequest extends FormRequest
             ],
             'access_level' => ['required', 'integer', 'between:1,100'],
             'description' => ['nullable', 'string', 'max:255'],
+            'permission_mode' => ['sometimes', 'in:level,custom'],
         ];
     }
 

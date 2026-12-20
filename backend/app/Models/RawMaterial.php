@@ -15,12 +15,14 @@ class RawMaterial extends Model
         'sku',
         'base_unit_id',
         'default_unit_cost',
+        'reorder_level',
         'description',
         'is_active',
     ];
 
     protected $casts = [
         'default_unit_cost' => 'decimal:4',
+        'reorder_level' => 'decimal:4',
         'is_active' => 'boolean',
     ];
 

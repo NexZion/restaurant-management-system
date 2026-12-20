@@ -3,6 +3,8 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+use App\Support\BranchContext;
 
 class StoreRestaurantTableRequest extends FormRequest
 {
@@ -15,7 +17,13 @@ class StoreRestaurantTableRequest extends FormRequest
     {
         return [
 
-            'table_number' => 'required|string|max:50|unique:restaurant_tables,table_number',
+            'table_number' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('restaurant_tables', 'table_number')
+                    ->where(fn ($query) => $query->where('branch_id', BranchContext::id($this))),
+            ],
 
             'capacity' => 'required|integer|min:1',
 

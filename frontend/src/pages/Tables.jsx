@@ -5,6 +5,7 @@ import { Dialog } from "../components/Popups";
 import { Table } from "../components/Tables";
 import { Chip } from "../components/Chip";
 import api from "../axiosClient";
+import { isAllBranchContext } from "../utils/permissions";
 
 const emptyForm = {
   table_number: "",
@@ -31,6 +32,7 @@ const statusOptions = [
 ];
 
 export const Tables = () => {
+  const allBranches = isAllBranchContext();
   const [tables, setTables] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -62,6 +64,7 @@ export const Tables = () => {
   }, []);
 
   const openCreate = () => {
+    if (allBranches) return;
     setEditingId(null);
     setForm(emptyForm);
     setErrors({});
@@ -84,6 +87,7 @@ export const Tables = () => {
   };
 
   const save = async () => {
+    if (allBranches && !editingId) return;
     const nextErrors = {};
     if (!form.table_number.trim()) nextErrors.table_number = "Table number is required.";
     if (!Number.isInteger(Number(form.capacity)) || Number(form.capacity) < 1) {
@@ -139,12 +143,14 @@ export const Tables = () => {
 
   const rows = tables.map((table) => ({
     ...table,
+    branch_label: table.branch?.name || "Shared",
     table_type_label: tableTypeOptions.find((option) => option.value === table.table_type)?.label || table.table_type,
     status_label: <Chip status={table.status || "available"} size="small" />,
     occupied_seats: Number(table.occupied_seats || 0),
     available_seats: Number(table.available_seats ?? table.capacity ?? 0),
   }));
   const columns = [
+    ...(allBranches ? [{ key: "branch_label", label: "Branch" }] : []),
     { key: "table_number", label: "Table", sortable: true },
     { key: "capacity", label: "Total Seats", sortable: true },
     { key: "occupied_seats", label: "Occupied", sortable: true },
@@ -161,7 +167,7 @@ export const Tables = () => {
           <h1 className="text-xl font-semibold text-slate-950 dark:text-[#F7F8F8]">Tables</h1>
           <p className="text-sm text-slate-500 dark:text-[#8A8F98]">Manage dining tables, seating capacity, and service status.</p>
         </div>
-        <Button variant="primary" onClick={openCreate}>Add Table</Button>
+        <Button variant="primary" disabled={allBranches} title={allBranches ? "Select a branch to create a table" : undefined} onClick={openCreate}>Add Table</Button>
       </div>
 
       {loadError && (
@@ -182,7 +188,7 @@ export const Tables = () => {
         pagination
         actionsAlign="right"
         showActionsHeader={false}
-        actions={(row) => [{
+        actions={(row) => ((allBranches && row.branch_id) || (!allBranches && !row.branch_id)) ? [] : [{
           label: "Table actions",
           render: () => (
             <ActionMenu
@@ -202,7 +208,7 @@ export const Tables = () => {
         title={editingId ? "Edit Table" : "Add Table"}
         size="small"
         primaryButtonText={isSubmitting ? "Saving..." : editingId ? "Update Table" : "Save Table"}
-        primaryButtonDisabled={isSubmitting}
+        primaryButtonDisabled={(allBranches && !editingId) || isSubmitting}
         secondaryButtonDisabled={isSubmitting}
         onPrimaryButtonClick={save}
         onSecondaryButtonClick={() => setIsFormOpen(false)}

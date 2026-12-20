@@ -184,7 +184,7 @@ export const CashierBilling = () => {
     const remainingRow = due > 0.001 ? totalRow(requiresFullPayment ? "Remaining to pay" : "Balance due", due, true) : "";
     popup.document.write(`<!doctype html><html><head><title>Bill ${escape(selectedOrder.order_number)}</title><style>
       @page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;margin:0}h1{text-align:center;font-size:20px;margin:0 0 4px}.logo{display:block;max-width:42mm;max-height:18mm;margin:0 auto 5px;object-fit:contain}.center{text-align:center}.meta{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:8px 0;line-height:1.6}table{width:100%;border-collapse:collapse;margin:10px 0}th{text-align:left;border-bottom:1px solid #000;padding:4px 0}td{padding:6px 0;vertical-align:top;border-bottom:1px dotted #aaa}td.amount,th.amount{text-align:right;white-space:nowrap}small{display:block;font-size:10px;margin-top:3px}.totals{border-top:1px dashed #000;padding-top:6px}.total{display:flex;justify-content:space-between;padding:3px 0}.strong{font-size:14px;font-weight:bold;border-top:1px solid #000;margin-top:4px;padding-top:7px}.footer{text-align:center;border-top:1px dashed #000;margin-top:12px;padding-top:9px}
-      </style></head><body><img class="logo" src="${escape(logoUrl)}" alt="Restaurant"><h1>${escape(selectedOrder.branch?.name || "RECEIPT")}</h1><div class="center">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escape(selectedOrder.order_number || `#${selectedOrder.id}`)}<br>${selectedOrder.table ? `<b>Table:</b> ${escape(selectedOrder.table.table_number || selectedOrder.table.name)}<br>` : ""}<b>Type:</b> ${escape(String(selectedOrder.order_type || "").replace(/_/g, " "))}<br><b>Date:</b> ${escape(new Date(selectedOrder.served_at || selectedOrder.ordered_at || selectedOrder.created_at || Date.now()).toLocaleString())}<br><b>Customer:</b> ${escape(customerName(selectedOrder.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${itemRows || "<tr><td colspan=\"2\">No items</td></tr>"}</tbody></table><div class="totals">${totalRow("Subtotal", subtotal)}${totalDiscount > 0 ? totalRow("Discount", -totalDiscount) : ""}${taxAmount > 0 ? totalRow("Tax", taxAmount) : ""}${serviceChargeAmount > 0 ? totalRow("Service charge", serviceChargeAmount) : ""}${totalRow("Total", billTotal, true)}${!requiresFullPayment ? totalRow("Paid", paidTotal) : ""}${recordedCashReceived > 0 ? totalRow("Cash received", recordedCashReceived) : ""}${changeGivenToShow > 0 ? totalRow("Change given", changeGivenToShow) : ""}${remainingRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
+      </style></head><body><img class="logo" src="${escape(logoUrl)}" alt="Restaurant"><h1>${escape(selectedOrder.branch?.name || "RECEIPT")}</h1><div class="center">CUSTOMER BILL</div><div class="meta"><b>Order:</b> ${escape(selectedOrder.order_number || `#${selectedOrder.id}`)}<br>${selectedOrder.table ? `<b>Table:</b> ${escape(selectedOrder.table.table_number || selectedOrder.table.name)}<br>` : ""}<b>Type:</b> ${escape(String(selectedOrder.order_type || "").replace(/_/g, " "))}<br><b>Date:</b> ${escape(new Date(selectedOrder.served_at || selectedOrder.ordered_at || selectedOrder.created_at || Date.now()).toLocaleString())}<br><b>Customer:</b> ${escape(customerName(selectedOrder.customer))}</div><table><thead><tr><th>Item</th><th class="amount">Amount</th></tr></thead><tbody>${itemRows || "<tr><td colspan=\"2\">No items</td></tr>"}</tbody></table><div class="totals">${totalRow("Subtotal", subtotal)}${totalDiscount > 0 ? totalRow("Discount", -totalDiscount) : ""}${taxAmount > 0 ? totalRow("Tax", taxAmount) : ""}${serviceChargeAmount > 0 ? totalRow(selectedOrder.order_type === "delivery" ? "Delivery charges" : "Service charge", serviceChargeAmount) : ""}${totalRow("Total", billTotal, true)}${!requiresFullPayment ? totalRow("Paid", paidTotal) : ""}${recordedCashReceived > 0 ? totalRow("Cash received", recordedCashReceived) : ""}${changeGivenToShow > 0 ? totalRow("Change given", changeGivenToShow) : ""}${remainingRow}</div><div class="footer">Thank you!</div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}</script></body></html>`);
     popup.document.close();
   };
 
@@ -276,32 +276,33 @@ export const CashierBilling = () => {
 
   return (
     <main className="h-dvh w-full overflow-hidden bg-slate-50 text-slate-950 dark:bg-[#090A0B] dark:text-[#F7F8F8]">
-      <div className="flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#121314]">
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-[#1F2226]">
-          <div className="flex items-center gap-3">
-            <img src={isDarkMode ? darkModeLogo : lightModeLogo} alt="Restaurant" className="h-9 w-auto max-w-36 object-contain" />
-            <Button variant="ghost" size="icon" width={40} height={40} onClick={() => navigate("/dashboard")} aria-label="Go to dashboard" title="Dashboard">
+      <div className="relative flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#121314]">
+        <header className="pointer-events-none absolute inset-x-0 top-3 z-40 flex items-center justify-between px-3.5">
+          <img src={isDarkMode ? darkModeLogo : lightModeLogo} alt="Restaurant" className="pointer-events-auto hidden h-9 w-auto max-w-36 object-contain sm:block" />
+          <nav aria-label="POS sections" className="pointer-events-auto absolute left-1/2 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full border border-slate-200/80 bg-white/80 px-2 py-1 shadow-lg shadow-slate-900/10 backdrop-blur-xl dark:border-[#1F2226]/90 dark:bg-[#121314]/80 dark:shadow-black/30 sm:max-w-[calc(100vw-18rem)]">
+            <Button variant="ghost" size="small" width="auto" height={40} onClick={() => navigate("/dashboard")} aria-label="Go to dashboard" title="Dashboard" className="gap-2 whitespace-nowrap px-3">
               <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z" /></svg>
+              <span>Dashboard</span>
             </Button>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-slate-600 dark:text-[#D0D6E0]">Orders: {billingOrders.length}</span>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => navigate("/pos/new-order")}
-              aria-label="Go to new order"
-              title="New order"
-              className="gap-2 whitespace-nowrap"
-            >
+            <Button variant="ghost" size="small" width="auto" height={40} onClick={() => navigate("/pos/new-order")} aria-label="Go to new order" title="New order" className="gap-2 whitespace-nowrap px-3">
               <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14m-7-7h14" /></svg>
               <span>New Order</span>
             </Button>
-            <ToggleSwitch checked={isDarkMode} onChange={toggleTheme} size="small" />
+          </nav>
+          <div className="pointer-events-auto flex items-center gap-3">
+            <span className="text-sm text-slate-600 dark:text-[#D0D6E0]">Orders: {billingOrders.length}</span>
+
+            <ToggleSwitch
+              checked={isDarkMode}
+              onChange={toggleTheme}
+              size="small"
+              leftIcon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>}
+              rightIcon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" /></svg>}
+            />
           </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-hidden p-3.5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-rows-1">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-hidden px-3.5 pb-3.5 pt-20 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-rows-1">
           <section className="min-h-0 overflow-y-auto rounded-xl border border-slate-200 p-4 dark:border-[#1F2226]">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
               <div><h1 className="text-xl font-bold">Orders for Billing</h1><p className="mt-1 text-sm text-slate-500 dark:text-[#8A8F98]">Select an order to review, print, and record any remaining payment.</p></div>
@@ -342,7 +343,7 @@ export const CashierBilling = () => {
                 <div className="grid grid-cols-2 items-end gap-2">
                   <SelectField label="Discount type" value={discountType} disabled={billLocked} options={[{ value: "none", label: "No discount" }, { value: "percent", label: "Percentage" }, { value: "fixed", label: "Fixed amount" }]} onChange={(event) => setDiscountType(event.target.value)} fullWidth />
                   <NumberField label={discountType === "percent" ? "Discount rate (%)" : "Discount amount"} value={discountAmount} min={0} max={discountType === "percent" ? 100 : undefined} decimals={2} disabled={billLocked || discountType === "none"} onChange={(event) => setDiscountAmount(event.target.value)} fullWidth />
-                  <NumberField label="Service charge" value={serviceCharge} min={0} decimals={2} disabled={billLocked} onChange={(event) => setServiceCharge(event.target.value)} fullWidth />
+                  <NumberField label={selectedOrder?.order_type === "delivery" ? "Delivery charges" : "Service charge"} value={serviceCharge} min={0} decimals={2} disabled={billLocked} onChange={(event) => setServiceCharge(event.target.value)} fullWidth />
                   <div className="flex min-h-12 items-center"><CheckboxField label="Include tax (18%)" checked={includeTax} disabled={billLocked} onChange={(event) => setIncludeTax(event.target.checked)} /></div>
                 </div>
               </section>
@@ -353,7 +354,7 @@ export const CashierBilling = () => {
                 {itemDiscountTotal > 0 && <div className="flex justify-between"><span className="text-slate-500">Item discounts</span><span>-{money(itemDiscountTotal)}</span></div>}
                 <div className="flex justify-between"><span className="text-slate-500">Order discount</span><span>-{money(orderDiscount)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Tax</span><span>{money(taxAmount)}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">Service charge</span><span>{money(serviceChargeAmount)}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">{selectedOrder?.order_type === "delivery" ? "Delivery charges" : "Service charge"}</span><span>{money(serviceChargeAmount)}</span></div>
                 <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-bold dark:border-[#27292D]"><span>Bill total</span><span>{money(billTotal)}</span></div>
                 {!requiresFullPayment && <div className="flex justify-between text-slate-500"><span>Paid</span><span>{money(paidTotal)}</span></div>}
                 {recordedCashReceived > 0 && <div className="flex justify-between text-slate-500"><span>Cash received</span><span>{money(recordedCashReceived)}</span></div>}

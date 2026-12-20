@@ -8,12 +8,14 @@ use App\Models\MenuItem;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class MenuMenuItemController extends Controller
 {
     public function index(Request $request, Menu $menu)
     {
         $branchId = $this->branchId($request);
+        $this->ensureMenuBranch($menu, $branchId);
         $availableItems = $this->availableItems($branchId)->get();
         $assignedItems = $menu->menuItemsForBranch($branchId)
             ->with(['images', 'menuCategory'])
@@ -24,7 +26,7 @@ class MenuMenuItemController extends Controller
             'success' => true,
             'menu' => $menu->only(['id', 'name', 'code', 'menu_type', 'availability_type', 'is_active']),
             'branch_id' => $branchId,
-            'branch_name' => $request->user()?->branch?->name ?? DB::table('branches')->where('id', $branchId)->value('name'),
+            'branch_name' => DB::table('branches')->where('id', $branchId)->value('name') ?? $request->user()?->branch?->name,
             'available_items' => $availableItems->map(fn (MenuItem $item) => $this->itemData($item)),
             'assigned_items' => $assignedItems->map(fn (MenuItem $item) => $this->itemData($item)),
         ]);
@@ -33,11 +35,15 @@ class MenuMenuItemController extends Controller
     public function sync(Request $request, Menu $menu)
     {
         $branchId = $this->branchId($request);
+        $this->ensureMenuBranch($menu, $branchId);
         $data = $request->validate([
             'menu_item_ids' => ['present', 'array'],
             'menu_item_ids.*' => ['required', 'integer', 'distinct', 'exists:menu_items,id'],
             'all_branches' => ['sometimes', 'boolean'],
         ]);
+        if (!BranchContext::isAll($request) && !empty($data['all_branches'])) {
+            throw ValidationException::withMessages(['all_branches' => 'Use the active branch context when editing menu items.']);
+        }
         $itemIds = collect($data['menu_item_ids'])->map(fn ($id) => (int) $id)->values();
         $targetBranchIds = !empty($data['all_branches'])
             ? $menu->branches()->pluck('branches.id')->map(fn ($id) => (int) $id)->all()
@@ -107,6 +113,7 @@ class MenuMenuItemController extends Controller
     {
         $data = $request->validate(['menu_item_id' => ['required', 'integer', 'exists:menu_items,id']]);
         $branchId = $this->branchId($request);
+        $this->ensureMenuBranch($menu, $branchId);
         $itemIds = $menu->menuItemsForBranch($branchId)->pluck('menu_items.id')->map(fn ($id) => (int) $id)->all();
         $itemIds[] = (int) $data['menu_item_id'];
         $request->merge(['menu_item_ids' => array_values(array_unique($itemIds))]);
@@ -116,6 +123,7 @@ class MenuMenuItemController extends Controller
     public function detach(Request $request, Menu $menu, $itemId)
     {
         $branchId = $this->branchId($request);
+        $this->ensureMenuBranch($menu, $branchId);
         DB::table('branch_menu_menu_items')->where([
             'menu_id' => $menu->id,
             'branch_id' => $branchId,
@@ -127,6 +135,7 @@ class MenuMenuItemController extends Controller
     public function updateOrder(Request $request, Menu $menu, $itemId)
     {
         $branchId = $this->branchId($request);
+        $this->ensureMenuBranch($menu, $branchId);
         $data = $request->validate(['display_order' => ['required', 'integer', 'min:0']]);
         $updated = DB::table('branch_menu_menu_items')->where([
             'menu_id' => $menu->id,
@@ -141,11 +150,16 @@ class MenuMenuItemController extends Controller
 
     private function branchId(Request $request): int
     {
-        $branchId = (int) ($request->user()?->branch_id ?? $request->integer('branch_id'));
+        $branchId = BranchContext::id($request) ?? (BranchContext::isAll($request) ? 0 : (int) ($request->user()?->branch_id ?? $request->integer('branch_id')));
         if (!$branchId) {
             throw ValidationException::withMessages(['branch_id' => 'A logged-in branch is required to manage menu items.']);
         }
         return $branchId;
+    }
+
+    private function ensureMenuBranch(Menu $menu, int $branchId): void
+    {
+        abort_unless($menu->branches()->whereKey($branchId)->exists(), 404);
     }
 
     private function availableItems(int $branchId)

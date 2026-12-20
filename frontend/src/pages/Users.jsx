@@ -23,8 +23,14 @@ import { ProfileView } from "../components/ProfileView";
 import { Chip } from "../components/Chip";
 import api from "../axiosClient";
 import { storageUrl } from "../utils/storageUrl";
+import { PermissionCheckboxDialog } from "../components/PermissionCheckboxDialog";
+import { getStoredUser } from "../utils/authStorage";
+import { getActiveBranchId, isAllBranchContext } from "../utils/permissions";
+import { hasPermission } from "../utils/permissions";
 
 export const Users = () => {
+  const currentUser = getStoredUser();
+  const isAdmin = Number(currentUser?.role?.access_level) >= 100 || currentUser?.role?.name?.toLowerCase() === "admin";
   const [formData, setFormData] = useState({
     fullname: "",
     username: "",
@@ -56,6 +62,11 @@ export const Users = () => {
   const [showViewUser, setShowViewUser] = useState(false);
   const [viewUser, setViewUser] = useState(null);
   const [deleteUserCandidate, setDeleteUserCandidate] = useState(null);
+  const [permissionCatalog, setPermissionCatalog] = useState({});
+  const [permissionUser, setPermissionUser] = useState(null);
+  const [permissionKeys, setPermissionKeys] = useState([]);
+  const [inheritRolePermissions, setInheritRolePermissions] = useState(false);
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   const status = [
     { value: "active", label: "Active" },
@@ -96,6 +107,10 @@ export const Users = () => {
   }, []);
 
   useEffect(() => {
+    api.get("/permissions").then(({ data }) => setPermissionCatalog(data?.data || {})).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     api.get("/branches").then((response) => {
       const branchesData = response.data.data.data;
       const formattedBranches = branchesData.map((branch) => ({
@@ -107,7 +122,11 @@ export const Users = () => {
   }, []);
 
   const filterRoles = [{ value: "", label: "All Roles" }, ...roles];
-  const filterBranches = [{ value: "", label: "All Branches" }, ...branches];
+  const allBranchContext = isAllBranchContext();
+  const activeBranchId = String(getActiveBranchId() || "");
+  const filterBranches = allBranchContext
+    ? [{ value: "", label: "All Branches" }, ...branches]
+    : branches.filter((branch) => String(branch.value) === activeBranchId);
 
   const [filters, setFilters] = useState({
     role: "",
@@ -138,6 +157,10 @@ export const Users = () => {
 
         return {
           id: user.id,
+          permission_mode: user.permission_mode,
+          effective_permissions: user.effective_permissions || [],
+          roleAccessLevel: user.role?.access_level,
+          roleName: user.role?.name,
           fullname: user.name,
           profileImage: (
             <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-600 dark:border-[#1F2226] dark:bg-[#161719] dark:text-[#D0D6E0]">
@@ -268,7 +291,7 @@ export const Users = () => {
     if (!formData.phone) errors.phone = "Phone number is required.";
     if (!formData.whatsapp) errors.whatsapp = "Whatsapp number is required.";
     if (!formData.roleOption) errors.role = "Role is required.";
-    if (!formData.branchOption) errors.branch = "Branch is required.";
+    if (!(allBranchContext ? formData.branchOption : activeBranchId)) errors.branch = "Branch is required.";
 
     const usernameExists = users.some(
       (user) =>
@@ -361,7 +384,7 @@ export const Users = () => {
         dob: formData.dob,
         address: formData.address,
         role_id: formData.roleOption,
-        branch_id: formData.branchOption,
+        branch_id: allBranchContext ? formData.branchOption : activeBranchId,
         status: formData.statusOption.toLowerCase(),
       };
 
@@ -416,6 +439,35 @@ export const Users = () => {
 
   const handleDeleteUser = (row) => {
     setDeleteUserCandidate(row);
+  };
+
+  const openPermissionEditor = (row) => {
+    setPermissionUser(row);
+    setPermissionKeys(row.effective_permissions || []);
+    setInheritRolePermissions(row.permission_mode !== "custom");
+  };
+
+  const closePermissionEditor = () => {
+    setPermissionUser(null);
+    setPermissionKeys([]);
+    setInheritRolePermissions(false);
+  };
+
+  const saveUserPermissions = async () => {
+    if (!permissionUser) return;
+    setIsSavingPermissions(true);
+    try {
+      await api.put(`/users/${permissionUser.id}/permissions`, {
+        permission_mode: inheritRolePermissions ? "inherit" : "custom",
+        permissions: inheritRolePermissions ? undefined : permissionKeys,
+      });
+      closePermissionEditor();
+      await fetchUsers();
+    } catch (error) {
+      console.error("Saving user permissions failed:", error);
+    } finally {
+      setIsSavingPermissions(false);
+    }
   };
 
   const confirmDeleteUser = async () => {
@@ -486,6 +538,7 @@ export const Users = () => {
         <Button
           variant="primary"
           onClick={() => setShowAddUser(true)}
+          disabled={!hasPermission(currentUser, "users.create")}
           startIcon={
             <svg
               className="w-4 h-4"
@@ -612,8 +665,9 @@ export const Users = () => {
               required
               fullwidth={true}
               label="Select Branch"
-              value={formData.branchOption}
+              value={allBranchContext ? formData.branchOption : activeBranchId}
               options={branches}
+              disabled={!allBranchContext}
               onChange={(e) => {
                 setFormData({ ...formData, branchOption: e.target.value });
                 setFieldError("branch", "");
@@ -778,8 +832,9 @@ export const Users = () => {
                 <SelectField
                   label="Branch"
                   className="md:col-span-2"
-                  value={filters.branch}
+                  value={allBranchContext ? filters.branch : activeBranchId}
                   options={filterBranches}
+                  disabled={!allBranchContext}
                   fullWidth={true}
                   onChange={(e) =>
                     setFilters((prev) => ({
@@ -843,12 +898,17 @@ export const Users = () => {
                 <ActionMenu
                   label={`Actions for ${row.fullname || row.username || "user"}`}
                   items={[
-                    { label: "Edit user", onClick: () => handleEditUser(row) },
+                    { label: "Edit user", disabled: !hasPermission(currentUser, "users.update"), onClick: () => handleEditUser(row) },
+                    {
+                      label: "Customize permission",
+                      disabled: !isAdmin || Number(row.roleAccessLevel) >= 100 || row.roleName?.toLowerCase() === "admin",
+                      onClick: () => openPermissionEditor(row),
+                    },
                     {
                       label: "Delete user",
                       variant: "danger",
                       disabled:
-                        Number(row.roleAccessLevel) === 5 ||
+                        !hasPermission(currentUser, "users.delete") || Number(row.roleAccessLevel) === 5 ||
                         row.role?.toLowerCase?.() === "admin",
                       onClick: () => handleDeleteUser(row),
                     },
@@ -937,6 +997,18 @@ export const Users = () => {
           ?
         </p>
       </Dialog>
+      <PermissionCheckboxDialog
+        isOpen={Boolean(permissionUser)}
+        title={`Customize permissions${permissionUser ? `: ${permissionUser.fullname || permissionUser.username}` : ""}`}
+        catalog={permissionCatalog}
+        selected={permissionKeys}
+        onChange={setPermissionKeys}
+        onSave={saveUserPermissions}
+        onClose={closePermissionEditor}
+        saving={isSavingPermissions}
+        inheritRole={inheritRolePermissions}
+        onInheritChange={setInheritRolePermissions}
+      />
     </div>
   );
 };

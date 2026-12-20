@@ -12,8 +12,8 @@ import {
 import { Dialog } from "../../components/Popups";
 import { Table } from "../../components/Tables";
 import { storageUrl } from "../../utils/storageUrl";
-import { getStoredUser } from "../../utils/authStorage";
 import api from "../../axiosClient";
+import { getActiveBranchId, isAllBranchContext } from "../../utils/permissions";
 
 const emptyForm = {
   name: "",
@@ -167,12 +167,8 @@ export const MenuItems = () => {
   };
 
   const openAvailability = (row) => {
-    const user = getStoredUser();
-    const branchId =
-      user?.branch_id ??
-      user?.branch?.id ??
-      localStorage.getItem("BRANCH_ID") ??
-      "";
+    if (isAllBranchContext()) return;
+    const branchId = getActiveBranchId();
     setAvailabilityItem(row);
     setAvailabilityBranchId(String(branchId));
     setAvailabilityForm({ is_available: false, variant_options: [] });
@@ -486,10 +482,10 @@ export const MenuItems = () => {
                 items={[
                   { label: "View item", onClick: () => openView(row) },
                   { label: "Edit item", onClick: () => openEdit(row) },
-                  {
+                  ...(!isAllBranchContext() ? [{
                     label: "Change availability",
                     onClick: () => openAvailability(row),
-                  },
+                  }] : []),
                   {
                     label: "Delete item",
                     variant: "danger",

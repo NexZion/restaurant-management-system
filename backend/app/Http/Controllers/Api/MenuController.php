@@ -9,20 +9,22 @@ use App\Http\Requests\StoreMenuRequest;
 use App\Http\Requests\UpdateMenuRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Support\BranchContext;
 
 class MenuController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
+        $branchId = BranchContext::id($request);
         $menus = Menu::with(['branches'])
+            ->when($branchId, fn ($query) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))
             ->latest()
             ->get();
-        $branchId = request()->user()?->branch_id ?? request()->integer('branch_id');
         $menus->each(function (Menu $menu) use ($branchId) {
             $branch = $branchId ? $menu->branches->firstWhere('id', $branchId) : null;
             $menu->setAttribute('branch_availability', $branch ? (bool) $branch->pivot->is_active : null);
             $menu->setAttribute('availability_branch_id', $branchId ?: null);
-            $menu->setAttribute('branch_menu_item_count', $branchId ? $menu->menuItemsForBranch((int) $branchId)->count() : 0);
+            $menu->setAttribute('branch_menu_item_count', $branchId ? $menu->menuItemsForBranch((int) $branchId)->count() : $menu->menuItems()->count());
         });
 
         return response()->json([
@@ -34,7 +36,7 @@ class MenuController extends Controller
     public function store(StoreMenuRequest $request)
     {
         $data = $request->validated();
-        $branchId = $request->user()?->branch_id ?? $request->integer('branch_id');
+        $branchId = BranchContext::id($request);
         if (!$branchId) {
             throw ValidationException::withMessages([
                 'branch_id' => 'A logged-in branch is required to create a menu.',
@@ -59,9 +61,11 @@ class MenuController extends Controller
         ], 201);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
+        $branchId = BranchContext::id($request);
         $menu = Menu::with(['branches'])
+            ->when($branchId, fn ($query) => $query->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId)))
             ->find($id);
 
         if (!$menu) {
@@ -72,10 +76,10 @@ class MenuController extends Controller
             ], 404);
         }
 
-        $branchId = request()->user()?->branch_id ?? request()->integer('branch_id');
-        $menu->setRelation('menuItems', $branchId
+        $menuItems = $branchId
             ? $menu->menuItemsForBranch((int) $branchId)->with(['images', 'menuCategory'])->get()
-            : collect());
+            : $menu->menuItems()->with(['images', 'menuCategory'])->get()->unique('id')->values();
+        $menu->setRelation('menuItems', $menuItems);
 
         return response()->json([
             'success' => true,
@@ -107,8 +111,9 @@ class MenuController extends Controller
             'data' => $menu
         ]);
     }
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        abort_unless(BranchContext::isAll($request), 422, 'Select All branches to remove a menu globally.');
         $menu = Menu::find($id);
 
         if (!$menu) {
@@ -130,7 +135,7 @@ class MenuController extends Controller
     public function updateAvailability(Request $request, Menu $menu)
     {
         $data = $request->validate(['is_active' => ['required', 'boolean']]);
-        $branchId = $request->user()?->branch_id ?? $request->integer('branch_id');
+        $branchId = BranchContext::id($request);
         if (!$branchId) {
             throw ValidationException::withMessages(['branch_id' => 'A branch must be selected to set menu availability.']);
         }
@@ -150,6 +155,9 @@ class MenuController extends Controller
 
     public function updateBranches(Request $request, Menu $menu)
     {
+        if (!BranchContext::isAll($request)) {
+            throw ValidationException::withMessages(['branch_ids' => 'Switch to All branches to change menu branch assignments.']);
+        }
         $data = $request->validate([
             'branch_ids' => ['required', 'array'],
             'branch_ids.*' => ['required', 'integer', 'distinct', 'exists:branches,id'],

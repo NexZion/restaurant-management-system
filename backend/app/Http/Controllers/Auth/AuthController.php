@@ -109,6 +109,7 @@ class AuthController extends Controller
         ]);
 
         $user->load(['role', 'branch']);
+        $user->setAttribute('permissions', $user->effectivePermissions());
 
         return response()->json([
             'success' => true,
@@ -156,6 +157,7 @@ class AuthController extends Controller
         $user = Auth::guard('api')->user();
         if ($user) {
            $user?->load(['role', 'branch']);
+           $user?->setAttribute('permissions', $user->effectivePermissions());
         }
        
 
@@ -201,6 +203,7 @@ class AuthController extends Controller
         // generate token
         $token = JWTAuth::fromUser($user);
         $user->load(['role', 'branch']);
+        $user->setAttribute('permissions', $user->effectivePermissions());
 
         return response()->json([
             'success' => true,

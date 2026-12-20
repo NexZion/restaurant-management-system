@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use App\Http\Requests\CustomerIndexRequest;
 use App\Http\Requests\StoreCustomerRequest;
 use App\Http\Requests\UpdateCustomerRequest;
+use App\Support\BranchContext;
 
 class CustomerController extends Controller
 {
@@ -17,6 +18,9 @@ class CustomerController extends Controller
 
         $customers = Customer::query()
             ->withoutTrashed()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->where(fn ($scope) => $scope
+                ->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                ->orWhereHas('orders', fn ($orders) => $orders->where('branch_id', $branchId))))
             ->applyFilters($filters)
             ->when(($filters['sort_by'] ?? 'created_at') === 'name', function ($query) use ($filters) {
                 $direction = $filters['sort_direction'] ?? 'asc';
@@ -37,6 +41,9 @@ class CustomerController extends Controller
         $data['customer_code'] = Customer::generateCustomerCode();
 
         $customer = Customer::create($data);
+        if ($branchId = BranchContext::id($request)) {
+            $customer->branches()->syncWithoutDetaching([$branchId]);
+        }
 
         return response()->json([
             'success' => true,
@@ -44,9 +51,13 @@ class CustomerController extends Controller
             'data' => $customer
         ], 201);
     }
-    public function show($id)
+    public function show(Request $request, $id)
     {
-        $customer = Customer::find($id);
+        $customer = Customer::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->where(fn ($scope) => $scope
+                ->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                ->orWhereHas('orders', fn ($orders) => $orders->where('branch_id', $branchId))))
+            ->find($id);
 
         if (!$customer) {
 
@@ -64,7 +75,11 @@ class CustomerController extends Controller
 
     public function update(UpdateCustomerRequest $request, $id)
     {
-        $customer = Customer::find($id);
+        $customer = Customer::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->where(fn ($scope) => $scope
+                ->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                ->orWhereHas('orders', fn ($orders) => $orders->where('branch_id', $branchId))))
+            ->find($id);
 
         if (!$customer) {
 
@@ -82,9 +97,13 @@ class CustomerController extends Controller
             'data' => $customer
         ]);
     }
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
-        $customer = Customer::find($id);
+        $customer = Customer::query()
+            ->when(BranchContext::id($request), fn ($query, $branchId) => $query->where(fn ($scope) => $scope
+                ->whereHas('branches', fn ($branches) => $branches->where('branches.id', $branchId))
+                ->orWhereHas('orders', fn ($orders) => $orders->where('branch_id', $branchId))))
+            ->find($id);
 
         if (!$customer) {
 

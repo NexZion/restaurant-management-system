@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\RestaurantTable;
 use App\Http\Requests\StoreRestaurantTableRequest;
 use App\Http\Requests\UpdateRestaurantTableRequest;
+use App\Support\BranchContext;
 
 class RestaurantTableController extends Controller
 {
@@ -22,23 +23,22 @@ class RestaurantTableController extends Controller
             ], 401);
         }
 
-        if ((int) ($user->role?->access_level ?? 0) < 40) {
-            return response()->json([
-                'success' => false,
-                'message' => 'You do not have permission to view tables'
-            ], 403);
-        }
-
-        $tables = RestaurantTable::withSum([
+        $branchId = BranchContext::id($request);
+        $tables = RestaurantTable::query()
+            ->when($branchId, fn ($query) => $query->where(fn ($scope) => $scope->whereNull('branch_id')->orWhere('branch_id', $branchId)))
+            ->with('branch')
+            ->withSum([
             'orders as occupied_seats' => fn ($query) => $query
                 ->whereDoesntHave('tables')
                 ->where('order_type', 'dine_in')
-                ->whereIn('status', Order::TABLE_OCCUPYING_STATUSES),
+                ->whereIn('status', Order::TABLE_OCCUPYING_STATUSES)
+                ->when($branchId, fn ($orders) => $orders->where('branch_id', $branchId)),
         ], 'seat_count')->latest()->get();
         $assignedSeats = \Illuminate\Support\Facades\DB::table('order_restaurant_table as ort')
             ->join('orders', 'orders.id', '=', 'ort.order_id')
             ->where('orders.order_type', 'dine_in')
             ->whereIn('orders.status', Order::TABLE_OCCUPYING_STATUSES)
+            ->when($branchId, fn ($query) => $query->where('orders.branch_id', $branchId))
             ->selectRaw('ort.restaurant_table_id, SUM(ort.seat_count) as occupied_seats')
             ->groupBy('ort.restaurant_table_id')->pluck('occupied_seats', 'restaurant_table_id');
         $tables->each(function (RestaurantTable $table) use ($assignedSeats) {
@@ -69,14 +69,10 @@ class RestaurantTableController extends Controller
             ], 401);
         }
 
-        if (!in_array($user->role_id, [1, 2])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Admin or Manager can view tables'
-            ], 403);
-        }
-
-        $table = RestaurantTable::find($id);
+        $branchId = BranchContext::id($request);
+        $table = RestaurantTable::query()
+            ->when($branchId, fn ($query) => $query->where(fn ($scope) => $scope->whereNull('branch_id')->orWhere('branch_id', $branchId)))
+            ->find($id);
 
         if (!$table) {
             return response()->json([
@@ -92,16 +88,11 @@ class RestaurantTableController extends Controller
     }
     public function store(StoreRestaurantTableRequest $request)
     {
-        $user = $request->user();
-
-        if (!in_array($user->role_id, [1, 2])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Admin or Manager can create tables'
-            ], 403);
+        $branchId = BranchContext::id($request);
+        if (!$branchId) {
+            return response()->json(['success' => false, 'message' => 'Select one branch before creating a table.'], 422);
         }
-
-        $table = RestaurantTable::create($request->validated());
+        $table = RestaurantTable::create([...$request->validated(), 'branch_id' => $branchId]);
 
         return response()->json([
             'success' => true,
@@ -113,16 +104,13 @@ class RestaurantTableController extends Controller
         UpdateRestaurantTableRequest $request,
         $id
     ) {
-        $user = $request->user();
-
-        if (!in_array($user->role_id, [1, 2])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Admin or Manager can update tables'
-            ], 403);
+        $branchId = BranchContext::id($request);
+        $table = BranchContext::isAll($request)
+            ? RestaurantTable::whereNull('branch_id')->find($id)
+            : ($branchId ? RestaurantTable::where('branch_id', $branchId)->find($id) : null);
+        if (!$table && !$branchId && !BranchContext::isAll($request)) {
+            return response()->json(['success' => false, 'message' => 'Select a branch before changing a table.'], 422);
         }
-
-        $table = RestaurantTable::find($id);
 
         if (!$table) {
             return response()->json([
@@ -141,16 +129,13 @@ class RestaurantTableController extends Controller
     }
     public function destroy(Request $request, $id)
     {
-        $user = $request->user();
-
-        if (!in_array($user->role_id, [1, 2])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Admin or Manager can delete tables'
-            ], 403);
+        $branchId = BranchContext::id($request);
+        $table = BranchContext::isAll($request)
+            ? RestaurantTable::whereNull('branch_id')->find($id)
+            : ($branchId ? RestaurantTable::where('branch_id', $branchId)->find($id) : null);
+        if (!$table && !$branchId && !BranchContext::isAll($request)) {
+            return response()->json(['success' => false, 'message' => 'Select a branch before changing a table.'], 422);
         }
-
-        $table = RestaurantTable::find($id);
 
         if (!$table) {
             return response()->json([
